@@ -204,9 +204,9 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
       const startActivation = subagents.startActivation;
       Object.defineProperty(subagents, 'startActivation', {
         configurable: true, writable: true,
-        async value(spec) {
-          await beforeActivation?.(spec, owner);
-          const activation = await startActivation.call(subagents, spec);
+        async value(...args) {
+          await beforeActivation?.(args[0], owner);
+          const activation = await startActivation.apply(subagents, args);
           activations.push(activation);
           return activation;
         },

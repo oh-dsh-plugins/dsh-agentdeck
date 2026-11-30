@@ -1,7 +1,7 @@
 # DSH AgentDeck · 代理工具箱
 
 [![DSH 插件](https://img.shields.io/badge/DeepSeek%20Harness-plugin-2563eb)](https://github.com/deepseek-ai/deepseek-harness)
-[![DSH 兼容版本](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-blue)](package.json)
+[![DSH 兼容版本](https://img.shields.io/badge/DSH-CI%20matrix-blue)](#环境要求)
 [![CI](https://github.com/oh-dsh-plugins/dsh-agentdeck/actions/workflows/ci.yml/badge.svg)](https://github.com/oh-dsh-plugins/dsh-agentdeck/actions/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![npm 版本](https://img.shields.io/npm/v/dsh-agentdeck)](https://www.npmjs.com/package/dsh-agentdeck)
@@ -26,13 +26,27 @@ AgentDeck 不增加分类模型或独立执行循环。配置了某项能力或�
 
 | 组件 | 支持基线 |
 | --- | --- |
-| AgentDeck | `0.3.2` |
-| DeepSeek Harness（源码构建） | 精确版本门禁覆盖 `0.2.2-rc.1` 至 `rc.5`，以及 `0.2.3-alpha.2` |
+| AgentDeck | `0.3.3` |
+| DeepSeek Harness | 使用提供原生续跑接口的宿主。CI 会检查声明的兼容性矩阵。 |
 | Node.js | 插件最低 `24.9.0`。DSH `0.2.3-alpha.2` 要求 `^24.22.3 || >=26.13.1`。 |
 | 开发环境 | `PATH` 中可找到 DSH CLI；宿主依赖链接脚本使用 POSIX shell |
 | 可选能力 | 已有网页服务、原生工具或受支持的浏览器集成 |
 
-DSH 提供自身的同伴依赖（peer dependencies）。不要为了满足本插件，在活动配置档中单独升级这些宿主包。
+包元数据列出的六个 DSH 版本是 CI 兼容性检查目标。请查看矩阵中的 `passed` 或 `unsupported` 结果，版本列表本身不代表已具备原生续跑能力。未来版本可缩小检查范围。缺少必需接口的宿主会在接受子任务前明确拒绝。参见[兼容性检查](docs/validation.md#compatibility-verification)。
+
+DSH 提供自身的同伴依赖（peer dependencies）。不要为了满足本插件，在活动配置档中单独升级这些宿主包，也不要在当前项目安装第二套独立的 DSH SDK 依赖闭包。
+
+### 原生续跑要求
+
+子任务续跑默认使用 `childContinuation: { enabled: true, maxContinuations: 1 }`。上限必须是有限非负安全整数；设为零或明确配置 `enabled: false`，可让新任务不启用该功能。这属于插件配置，而非角色模型设置。已登记任务保留其创建时的策略与不可变角色快照。
+
+默认启用的启动入口要求原生提供通知前的所有权接口（`registerSettlementCoordinator`、`bindSettlementStart`、`reattachSettlement` 和 `reconcileFinalDelivery`），以及已完成文本变更的事件契约（`textMutationEventsVersion: 1`）。接口缺失时，在接受子任务前明确拒绝。CI 会记录旧宿主的兼容性结果，不把它们永久列为正式发布要求。
+
+兼容性矩阵在 CI 中使用与包检查相同的 npm 归档运行。矩阵结果用于判断当前支持窗口，不要求用户安装第二套依赖闭包或修改活动配置档。
+
+预算补充必须同时具备已落盘的原生写入／编辑事实，以及同一个已登记子会话的成功工具回执。目前认可的工作是内容非空、有非空白变化、原始内容基准已知的文本产物，每侧最多 1,048,576 个 UTF-16 代码单元；新增的工作检查点只保留内容指纹，不另存正文。重复的规范化内容、新调用标识、模型自述、普通工具成功、读取、失败操作或未知原始基准都不能补充预算，其他工作不作推测性认定。
+
+父会话初始化和插件热重载只重接身份与回执匹配的已登记子会话。所有者退出会持久化取消，管理器替换会保留待对账工作。结果页面单独展示逻辑续跑状态和原生完成状态。CI 覆盖恢复、重启、所有者退出、不确定回执、最终投递和无进展场景。恢复或最终投递尚未结束，不是完成声明。
 
 ## 安装
 
@@ -41,26 +55,21 @@ DSH 提供自身的同伴依赖（peer dependencies）。不要为了满足本�
 此版本发布后，可从 npm 安装。
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.2
+dsh plugin --profile web add dsh-agentdeck@0.3.3
 ```
 
-使用其他配置档（profile）时，将 `web` 替换为实际名称。DSH 插件管理器负责安装软件包并应用原生组合补丁。管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。
+使用其他配置档（profile）时，将 `web` 替换为实际名称。管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。
 
-### 将 DSH 从 RC 升级到 Alpha
+### 升级 DSH
 
-1. 等待 RC 上的任务结束，暂停新任务。在 RC 上安装本地 AgentDeck 包。
-2. 重启同一个 RC Web 配置档，先别打开原来的父会话。直接进入 **AgentDeck → 诊断 → 记录 DSH 升级所需的任务目录**。如有待处理项，在 RC 上处理后再次重启并记录。只停止会话的运行，原会话仍可能留在内存中。
-3. 等记录结果显示待处理项为零，保持原会话未打开并关闭 RC。保留配置档和会话存储的隔离副本，以及会话引用的工作区路径，再用 Alpha 打开工作配置档。
-
-Alpha 的新子任务继承调用会话的工作区。要在其他目录委派，请选择已在目标目录的会话。显式选择模型时，以 DSH 当前宿主设置为准。RC 旧任务仅在记录与 Alpha 的实际工作区一致时才会续跑。遇到暂停的旧任务，从升级前的隔离 RC 副本及原工作区恢复。Alpha 写入的工作区事件无法由旧版 DSH 读取，请另外保留升级后的数据。
-
+切换 DSH 版本时，请遵循宿主的升级说明，并在恢复已有任务前确认目标宿主提供原生续跑接口。详细兼容性和迁移检查见[开发者验证指南](docs/validation.md)。
 ### GitHub Release 安装包
 
-从 [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest) 下载 `dsh-agentdeck-0.3.2.tgz` 和 `SHA256SUMS`。`.tgz` 附件是包含编译后运行文件的 npm 安装包；GitHub 自动生成的源码压缩包不包含这些构建结果。
+从 [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest) 下载 `dsh-agentdeck-0.3.3.tgz` 和 `SHA256SUMS`。`.tgz` 附件是包含编译后运行文件的 npm 安装包；GitHub 自动生成的源码压缩包不包含这些构建结果。
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.2.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.3.3.tgz
 ```
 
 ### 从源码构建
@@ -75,10 +84,12 @@ npm run dev:link-host
 npm run build
 mkdir -p artifacts
 npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.2.tgz
+dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.3.tgz
 ```
 
-使用其他配置档（profile）时，将 `web` 替换为实际名称。`dev:link-host` 查找已安装的 DSH CLI，并将其现有公开同伴依赖链接到当前项目，不修改宿主或活动配置档。CLI 位于其他位置时，可通过 `AGENTDECK_DSH_ROOT` 指定已安装的 DSH 包目录。
+使用其他配置档（profile）时，将 `web` 替换为实际名称。`dev:link-host` 查找已安装的 DSH CLI，并将其现有公开同伴依赖链接到当前项目，不修改宿主或活动配置档。如果无法发现 CLI 或选中了另一套安装，通过 `AGENTDECK_DSH_ROOT` 指定目标宿主的确切 `@deepseek-ai/dsh` 包目录，而非配置档或上层 `node_modules` 目录。脚本的 JSON 输出包含 `hostRoot`、宿主 `version` 及 `linked` 包列表，请确认它指向预期安装。
+
+拉取新增原生同伴依赖导入的变更后，在类型检查、测试或构建前重新运行 `npm run dev:link-host`。缺少必需原生导入时，先核对目标宿主并重新链接，不要安装第二套独立 SDK 依赖闭包。如果脚本因已有依赖而拒绝链接，应检查当前项目的依赖冲突，不要修改活动配置档。
 
 插件管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。仅更新软件包文件，不代表所有受影响模块都已重新加载。
 
@@ -226,7 +237,7 @@ npm test
 npm run check:pack
 ```
 
-记录中的完整测试在固定基线上通过 **173 项**，包括原生委派、拒绝、取消、冷恢复、Team 共存、原子配置更新和浏览器归属。安装了公开 BrowserSkill 包时，可启用其适配测试。另一次真实独立子代理探针以确定性本地模型响应验证自有窗口及清理，付费模型调用为零。
+历史记录中，AgentDeck 0.2.4 在固定的 DSH 0.2.2-rc.3 基线上通过 **173 项**完整测试（不是当前 0.3.3 的测试数量），包括原生委派、拒绝、取消、冷恢复、Team 共存、原子配置更新和浏览器归属。安装了公开 BrowserSkill 包时，可启用其适配测试。另一次真实独立子代理探针以确定性本地模型响应验证自有窗口及清理，付费模型调用为零。
 
 参见[验证范围](docs/validation.md)、[贡献指南](CONTRIBUTING.md)、[核心契约](docs/core-contract.md)、[客户端／宿主契约](docs/ui-contract.md)及[更新记录](CHANGELOG.md)。测试与页面检查不构成相对强原生基线的模型质量、词元、费用或延迟提升证据。
 

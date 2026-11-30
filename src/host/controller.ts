@@ -16,7 +16,7 @@ import { NativeDelegator, NativeDelegationFailure } from './native.js';
 import { SnapshotPresets } from './presets.js';
 import { createModelQueries, routeAuthorization, supportsTextInput, ModelAuthorizationError } from './models.js';
 import { missingCapabilities } from './capabilities.js';
-import { readRunResult } from './results.js';
+import { executionPolicy, readRunResult } from './results.js';
 import { roleChoice } from './selection.js';
 import { inspectBrowserSupport, type BrowserEvidence } from './browser.js';
 import { browserReadiness } from './browser-runtime.js';
@@ -25,8 +25,10 @@ import type { HostContext, RuntimeAgent, RoleSnapshot, RunRecord, JsonObject, Ef
 import { RoleCatalogs, assertNoRoleLoss, assertReadable } from './configuration.js';
 import { delegationWorkspace, hostCompatibility } from './compatibility.js';
 import { captureWorkspaceCuts, checkProjectedWorkspace, migratedWorkspace, verifyWorkspaceDirectory } from './workspace.js';
+import { ContinuationOwner } from './continuation-owner.js';
+import type { ChildContinuationPolicy } from './continuation.js';
 
-export interface AgentDeckConfig { customAgentDirs?: string[]; projectConfigDirectory?: string; allowNativeFallback?: boolean }
+export interface AgentDeckConfig { customAgentDirs?: string[]; projectConfigDirectory?: string; allowNativeFallback?: boolean; childContinuation?: Partial<ChildContinuationPolicy> }
 const textInputRequired = 'Agent roles require a model that supports text input.';
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function collectImpacts(from: Map<string, AgentDefinition>, to: AgentDefinition[], target: Map<string, JsonObject>, afterId: string,
@@ -65,6 +67,7 @@ export class AgentDeckController {
   private readonly sessions: SessionQueries;
   private readonly modelQueries: ModelQueries;
   private readonly presets: SnapshotPresets;
+  private readonly continuation: ContinuationOwner;
   private readonly starts = new Map<string, Promise<JsonObject>>();
   private readonly builtinIds = new Set(loadBuiltinAgents().map(role => role.id));
   readonly diagnostics: string[] = [];
@@ -75,12 +78,15 @@ export class AgentDeckController {
     this.sessions = ports?.sessions ?? new NativeSessionQueries(ctx, compatibility.version);
     this.modelQueries = ports?.models ?? createModelQueries(ctx, compatibility.family);
     this.presets = new SnapshotPresets(ctx);
+    this.continuation = new ContinuationOwner(ctx, store, config.childContinuation);
   }
   async restore(): Promise<void> {
+    this.continuation.mount();
     for (const snapshot of this.store.snapshots()) {
       try { await this.presets.register(snapshot); }
       catch (error) { this.diagnostics.push(`${snapshot.presetId}: ${messageOf(error)}`); }
     }
+    await this.continuation.restoreLive();
   }
   agent(sessionId?: string): RuntimeAgent | undefined {
     if (!sessionId) return undefined;
@@ -128,7 +134,7 @@ export class AgentDeckController {
       diagnostics: [...catalog.diagnostics, ...this.diagnostics.map(message => ({ message }))],
       project: catalog.project ?? null,
       overrides: this.store.overrides(),
-      runtime: { ...this.sessions.diagnostics(), canCaptureWorkspaceCuts: this.compatibility.family === 'session-policy' },
+      runtime: { ...this.sessions.diagnostics(), canCaptureWorkspaceCuts: this.compatibility.family === 'session-policy', childContinuation: this.continuation.view() },
       sessions: this.sessions.roots().map(item => ({ id: item.id, cwd: this.cwd(item) })),
     };
   }
@@ -348,13 +354,18 @@ export class AgentDeckController {
     if (!exec.agent) throw new Error('Scene delegation requires the actual calling Agent.');
     const parent = exec.agent as RuntimeAgent;
     const runId = digest([parent.id, exec.callId]).slice(0, 32);
-    let pending = this.starts.get(runId);
-    if (pending) return pending;
-    const previous = this.store.getRun(runId);
-    const existing = previous ? await this.reconcile(previous, exec.signal) : undefined;
-    if (existing?.childId) return { ...existing, reused: true };
-    if (existing) throw new Error(`Previous startup ${runId} is ${existing.phase}. Native catalog reconciliation found no proven accepted child; no duplicate task was started.`);
-    pending = this.startOnce(runId, request, exec, parent);
+    const active = this.starts.get(runId);
+    if (active) return active;
+    // Claim the call synchronously, before storage reopening or catalog reads can
+    // yield to another invocation carrying the same native call identity.
+    const pending = Promise.resolve().then(async () => {
+      await this.store.reconcileContinuationStorage();
+      const previous = this.store.getRun(runId);
+      const existing = previous ? await this.reconcile(previous, exec.signal, true) : undefined;
+      if (existing?.childId) return { ...existing, reused: true };
+      if (existing) throw new Error(`Previous startup ${runId} is ${existing.phase}. Native catalog reconciliation found no proven accepted child; no duplicate task was started.`);
+      return this.startOnce(runId, request, exec, parent);
+    });
     this.starts.set(runId, pending);
     try { return await pending; } finally { this.starts.delete(runId); }
   }
@@ -368,6 +379,7 @@ export class AgentDeckController {
     const role = await this.role(roleId, parent, cwd, exec.signal);
     const description = optionalString(request.description, 'description') ?? `${role.title.zh} / ${role.title.en}`;
     const selection = await this.selection(role, parent, request, exec.signal, true);
+    this.continuation.assertStartAvailable();
     const builtins = new Map(loadBuiltinSkills().map(skill => [skill.id, skill]));
     const skills: RoleSnapshot['skills'] = [];
     for (const id of role.skills) {
@@ -416,18 +428,25 @@ export class AgentDeckController {
     }
     const run: RunRecord = { id: runId, roleId, revision: snapshot.id, parentId: parent.id, description, createdAt: Date.now(), phase: 'starting', model: selection.effective, ...(decision ? { decision } : {}), ...(fallback ? { fallback } : {}) };
     await this.store.run(run);
+    let dispatched = false;
     try {
+      const binding = await this.continuation.enroll(run);
+      exec.signal.throwIfAborted();
+      dispatched = true;
       const childId = await this.native.invoke(presetId, {
         description: `AgentDeck ${runId}: ${description}`,
         prompt: `AgentDeck task ${runId}. Role ${role.id}, revision ${snapshot.id}.\n\n${prompt}\n\nPreserve the authorized task scope. Report evidence, coverage, limitations and unfinished work; never claim a missing check passed.`,
         ...selection.nativeFields,
         ...(nativeCwd === undefined ? {} : { cwd: nativeCwd }),
-      }, exec, snapshot);
+      }, exec, snapshot, binding);
       const accepted: RunRecord = { ...run, childId, phase: 'accepted' };
       await this.store.run(accepted);
       return { ...accepted, status: 'started', completion: 'The native runtime will notify the parent; read details only when needed.' };
     } catch (error) {
-      const failed: RunRecord = { ...run, phase: error instanceof NativeDelegationFailure && error.noChildAccepted ? 'failed' : 'uncertain', error: messageOf(error) };
+      const noChildAccepted = !dispatched || error instanceof NativeDelegationFailure && error.noChildAccepted;
+      await this.store.reconcileContinuationStorage();
+      if (noChildAccepted) await this.continuation.cancelUnaccepted(runId);
+      const failed: RunRecord = { ...run, phase: noChildAccepted ? 'failed' : 'uncertain', error: messageOf(error) };
       await this.store.run(failed);
       throw new Error(`${failed.error}\nStartup receipt ${runId}: ${failed.phase}. Do not automatically re-run the full task or route around a policy refusal.`);
     }
@@ -443,6 +462,9 @@ export class AgentDeckController {
     const run = this.runForChild(childId, actor);
     const action = requiredString(request.action, 'action');
     if (action === 'status') return this.result({ childId }, actor, signal);
+    return this.controlNative(request, actor, signal, run, childId, action);
+  }
+  private async controlNative(request: JsonObject, actor: RuntimeAgent, signal: AbortSignal, run: RunRecord, childId: string, action: string): Promise<JsonObject> {
     if (action === 'continue') {
       const snapshot = this.store.snapshots().find(value => value.id === run.revision);
       if (!snapshot) throw new Error('This task is missing its immutable snapshot; do not reroute or restart it.');
@@ -455,12 +477,17 @@ export class AgentDeckController {
       }
       signal.throwIfAborted();
       const content = requiredString(request.message, 'message');
-      const messageId = await this.native.send(actor, childId, content, signal);
-      return { childId, accepted: true, messageId };
+      return this.continuation.manual(run.id, async () => {
+        const messageId = await this.native.send(actor, childId, content, signal);
+        return { childId, accepted: true, messageId };
+      });
     }
     if (action === 'interrupt') {
-      this.native.interrupt(actor, childId);
-      return { childId, interrupted: true, note: 'Current-turn stop requested; this is not a completed-task claim.' };
+      signal.throwIfAborted();
+      return this.continuation.manual(run.id, async () => {
+        await this.native.interrupt(actor, childId);
+        return { childId, interrupted: true, note: 'Current-turn stop requested; this is not a completed-task claim.' };
+      });
     }
     if (action === 'release') throw new Error('Release by child id is unavailable through this native task contract. Native execution owns the activation; use interrupt to stop current work without closing the parent or Team tree.');
     throw new Error('Unknown control action; choose status, continue or interrupt.');
@@ -472,14 +499,19 @@ export class AgentDeckController {
     const diagnostics = snapshot ? await this.presets.audit([snapshot.presetId], signal) : ['This task is missing its immutable role snapshot.'];
     signal.throwIfAborted();
     const result = await readRunResult(this.sessions, run, request.offset ?? 0, request.limit ?? 12_000, request.resultRevision, signal, request.section);
-    return { ...result, diagnostics: [...diagnostics, ...(Array.isArray(result.diagnostics) ? result.diagnostics : [])] };
+    const logical = this.store.getContinuation(run.id);
+    const logicalStatus = logical && !['settled', 'cancelled'].includes(logical.phase)
+      ? logical.phase === 'finalizing' ? 'settling' : ['reserved', 'continuing'].includes(logical.phase) ? 'recovering' : 'running' : undefined;
+    return { ...result, ...(logicalStatus ? { status: logicalStatus } : {}), childContinuation: this.continuation.view(run.id), executionPolicy: executionPolicy(snapshot), diagnostics: [...diagnostics, ...(Array.isArray(result.diagnostics) ? result.diagnostics : [])] };
   }
-  private async reconcile(run: RunRecord, signal?: AbortSignal): Promise<RunRecord> {
-    if (run.childId || run.phase === 'failed' || this.starts.has(run.id)) return run;
+  private async reconcile(run: RunRecord, signal?: AbortSignal, ownsStart = false): Promise<RunRecord> {
+    if (run.childId || run.phase === 'failed' || !ownsStart && this.starts.has(run.id)) return run;
     const snapshot = this.store.snapshots().find(value => value.id === run.revision);
     const lookup = await this.sessions.startup(run, snapshot?.presetId, signal);
     if (lookup.kind === 'missing') return run;
     if (lookup.kind !== 'matched') throw new Error(lookup.message);
+    const logical = this.store.getContinuation(run.id);
+    if (logical && logical.binding.childId !== lookup.childId) throw new Error('Native startup does not match the reserved logical child; reconcile without creating another task.');
     const repaired: RunRecord = { ...run, childId: lookup.childId, phase: 'accepted' };
     delete repaired.error;
     await this.store.run(repaired);
@@ -518,5 +550,5 @@ export class AgentDeckController {
       default: throw new Error(`Unknown AgentDeck operation ${name}`);
     }
   }
-  async dispose(): Promise<void> { await this.native.dispose(); await this.presets.dispose(); await this.store.close(); }
+  async dispose(): Promise<void> { await this.continuation.dispose(); await this.native.dispose(); await this.presets.dispose(); await this.store.close(); }
 }

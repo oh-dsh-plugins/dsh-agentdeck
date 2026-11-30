@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scenario": "python",
+  "profile": "sdk",
+  "composition": "agentdeck-bound-owner-exit",
+  "recording": "live",
+  "header": {
+    "class": "agentdeck-bound-owner-exit",
+    "systemPromptSource": "typescript",
+    "toolSchemasSource": "typescript"
+  }
+}

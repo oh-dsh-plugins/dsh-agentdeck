@@ -76,6 +76,8 @@ test('actual Host entry, JSON domain and native preset start one guarded child w
     assert.equal(result.status, 'finished-unverified');
     assert.equal(result.nativeStop.kind, 'completed');
     assert.equal(result.rawText, CHILD_TEXT);
+    assert.deepEqual(result.executionPolicy, { version: 2, recovery: 'native', limits: null });
+    assert.deepEqual(result.report, { format: 'none', valid: false, reason: 'missing-report' });
     assert.ok(result.limitations.length > 0, 'plain output must not become a validated completion report');
     const first = success(await f.call('scene_agent_result', { childId: child.id, limit: 4 }));
     const offset = first.nextOffset;
@@ -87,6 +89,37 @@ test('actual Host entry, JSON domain and native preset start one guarded child w
     const stop = success(await f.call('scene_agent_result', { childId: child.id, section: 'nativeStop', resultRevision: result.resultRevision }));
     assert.deepEqual(JSON.parse(stop.rawText), result.nativeStop);
     assert.equal(stop.resultRevision, result.resultRevision);
+  } finally { await f.close(); }
+});
+
+test('versioned readable completion traverses the actual native child, durable result and same-child continuation', async () => {
+  const f = await fixture();
+  const payload = { status: 'completed', summary: 'Local fixture verified.', evidence: [{ check: 'native pipeline', passed: true }], coverage: { fixture: true }, artifacts: [], limitations: ['Deterministic local adapter; no model quality claim.'] };
+  const response = 'STATUS: DONE\n\n已核对本地证据。\n\n```agentdeck-result-v1\n' + JSON.stringify(payload) + '\n```';
+  try {
+    f.h.adapter.setupReply = response;
+    const run = success(await start(f));
+    await f.h.waitForSettlement();
+    const before = structuredClone(f.domain().table('snapshots').get(run.revision));
+    const result = success(await f.call('scene_agent_result', { childId: run.childId }));
+    assert.equal(result.status, 'completed');
+    assert.equal(result.nativeOutcome, 'completed');
+    assert.deepEqual(result.report, { format: 'agentdeck-result-v1', valid: true, reason: 'valid' });
+    assert.deepEqual(result.evidence, payload.evidence);
+    assert.equal(result.rawText, response);
+    assert.deepEqual(result.executionPolicy, { version: 2, recovery: 'native', limits: null });
+    assert.deepEqual(f.domain().table('snapshots').get(run.revision), before);
+    await f.reloadHost();
+    assert.equal(success(await f.call('scene_agent_result', { childId: run.childId })).rawText, response);
+    f.h.adapter.setupReply = 'STATUS: INCOMPLETE\nReadable exact-format output without a report block.';
+    success(await f.call('scene_agent_control', { action: 'continue', childId: run.childId, message: 'Give the required exact-format follow-up without a report block.' }));
+    await f.h.waitForSettlement();
+    const continued = success(await f.call('scene_agent_result', { childId: run.childId }));
+    assert.equal(continued.status, 'finished-unverified');
+    assert.equal(continued.report.valid, false);
+    assert.match(continued.rawText, /^STATUS: INCOMPLETE/);
+    assert.equal(new Set(f.h.starts.map(info => info.id)).size, 1);
+    assert.deepEqual(f.domain().table('snapshots').get(run.revision), before);
   } finally { await f.close(); }
 });
 
@@ -712,7 +745,10 @@ test('persisted policy-one task restores its historical cap and isolated recover
     assert.deepEqual(f.domain().table('snapshots').get(run.revision), historical);
     f.h.adapter.childGate.resolve();
     await f.h.waitForSettlement();
-    assert.equal(success(await f.call('scene_agent_result', { childId: child.id })).nativeStop.kind, 'completed');
+    const result = success(await f.call('scene_agent_result', { childId: child.id }));
+    assert.equal(result.nativeStop.kind, 'completed');
+    assert.deepEqual(result.executionPolicy, { version: 1, recovery: 'legacy', limits: { inputTokens: 10000, targetTokens: 6000, outputTokens: 2048 } });
+    assert.deepEqual(f.domain().table('snapshots').get(run.revision), historical, 'result reads never migrate historical policy');
   } finally { await f.close(); }
 });
 

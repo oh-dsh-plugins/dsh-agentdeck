@@ -2,7 +2,7 @@
 
 ## Supported scope
 
-The current supported source baseline is AgentDeck 0.2.4 with DSH 0.2.2-rc.3. Compatibility and security properties of other host versions are unverified. This community project does not offer a response-time guarantee.
+The current source version is AgentDeck `0.3.3`. Its DSH compatibility targets are `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.2`. DSH `0.2.3-alpha.1` is unsupported and is not a compatibility gate; see the [verification scope](docs/validation.md#compatibility-verification) for the clean-distribution failure evidence. Compatibility targets and regression tests do not mean that every host has been independently security-audited. Historical validation records are not a current security certification. This community project does not offer a response-time guarantee.
 
 ## Reporting a vulnerability
 

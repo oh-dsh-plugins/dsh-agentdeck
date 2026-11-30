@@ -61,7 +61,9 @@ function catalog(snapshot: RoleSnapshot): string {
     'Load relevant instructions with agentdeck_skill before using a catalog skill:',
     ...snapshot.skills.map(skill => `- ${skill.id}: ${skill.description}`),
     ...(snapshot.role.scripts.length ? ['Snapshot-owned helper resources:', ...snapshot.role.scripts.map(path => `- ${path} (${snapshot.scriptRevisions?.[path] ?? 'revision unavailable'})`)] : []),
-    'Return an evidence-backed result. For a final handoff, prefer a JSON object with status (completed, partial, failed or cancelled), summary, evidence, coverage, artifacts and limitations. Native idleness alone is not successful completion.',
+    snapshot.policyVersion === 1
+      ? 'Return an evidence-backed result. For a final handoff, prefer a JSON object with status (completed, partial, failed or cancelled), summary, evidence, coverage, artifacts and limitations. Native idleness alone is not successful completion.'
+      : 'Return an evidence-backed result. Unless a higher-priority exact output format forbids it, finish the final handoff with exactly one terminal fenced code block labeled agentdeck-result-v1. Put any required STATUS line and readable explanation before it. The block contains one JSON object: status (completed, partial, failed or cancelled), nonempty summary, evidence array, coverage (object, string or null), artifacts array and limitations array. Keep the status consistent with the readable handoff. Do not append text after the block. A legacy whole JSON report remains supported. If an exact output format forbids a report block, follow that format; plain output remains available for manual review. Report only actual evidence and limitations. A completed report is a self-report, not independent verification; native idleness alone is not successful completion.',
   ].join('\n');
 }
 

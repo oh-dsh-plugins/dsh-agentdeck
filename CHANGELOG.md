@@ -2,6 +2,14 @@
 
 Notable source changes are recorded here. Version numbers identify the project source; they do not imply an npm publication or a GitHub Release.
 
+## 0.3.3 — Child continuation and model display
+
+- Show the actual child model and reasoning effort as static values in the composer, using the current child's native model projection.
+- Continue an enrolled child once per unresolved transient failure episode by default. Replenish the budget only after verified substantive text work; preserve native execution identity, cancellation and final-notice ownership.
+- Persist continuation and work receipts, reconcile uncertain writes and restore pending input without duplicate execution or final delivery.
+- Parse terminal versioned completion reports while keeping native outcomes and historical execution settings separate from model claims.
+- Keep npm as the installation entry. CI records missing native continuation contracts as `unsupported`, continues ordinary host regressions and preserves results; unexpected errors still fail the checks. Default child starts require the native contract and refuse before acceptance when it is unavailable.
+
 ## 0.3.2 — DSH Alpha compatibility
 
 - Support DSH `0.2.2-rc.1` through `rc.5` and `0.2.3-alpha.2`. On Alpha, honor its current model policy and inherit the calling Session's workspace. Match recorded workspace evidence before resuming older RC tasks.

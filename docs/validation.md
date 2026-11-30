@@ -4,9 +4,9 @@
 
 ## Compatibility verification
 
-The source manifest declares exact DSH versions. The matrix covers `0.2.2-rc.1` through `0.2.2-rc.5` and `0.2.3-alpha.2`. The published `0.2.3-alpha.1` is excluded because its CLI fails on a clean install without AgentDeck. Its `dsh-app-boot` imports `EntryValidationError` from `@deepseek-ai/cordis-plugin-loader`, which is absent from the resolved `1.1.0` package.
+The current package metadata selects six DSH versions for the CI compatibility matrix: `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.2`. A matrix target is not proof of native continuation support; use its recorded result. Future releases may narrow this list as DSH evolves. The published `0.2.3-alpha.1` is excluded because its clean-install CLI has an independent dependency-closure failure.
 
-To add an upstream version, review its public contracts, map it to a verified compatibility family and prove the same archive across the complete matrix. Use a Node version supported by all selected hosts and make `pnpm` available to the native DSH plugin manager.
+To add or retire a matrix version, review its public contracts and update the package metadata and CI matrix together. Use a Node version supported by the selected hosts and make `pnpm` available to the native DSH plugin manager.
 
 Build and pack once, then run the existing tests from physical fixture files against each isolated exact DSH dependency closure:
 
@@ -19,15 +19,17 @@ npm run test:compatibility
 
 The runner checks the installed archive integrity, native entry resolution paths and exact host versions, loads the public package entries, and enables BrowserSkill fixtures with a local runner. It clears NODE_PATH/NODE_OPTIONS. No live profile, browser, credentials or paid provider is needed. The same bytes are used by every host cell. Tests exercise native authorization denial, caller identity, cancellation, completion, Team coexistence, normalized model metadata, unknown shapes and the existing Client contracts.
 
-The runner installs the exact archive with the native DSH plugin manager and cold boots a disposable profile for each selected host. It also verifies RC.1-to-RC.5 continuation of the same child, snapshot, tools and preset. For RC.5-to-Alpha, it seeds data with the published AgentDeck 0.3.1 and records the old workspaces using the compiled Client and native authenticated owner RPC. An open parent blocks recording. Restarting RC with the parent unopened allows recording. The probe tests both a matching inherited workspace and a mismatched legacy explicit workspace. The latter must be rejected by both AgentDeck control and native cold restore. The runner retains logs, installed fixture resources and upgrade state under .agentdeck-dev/compatibility for inspection, and removes each temporary host closure after its proof to bound disk use. Remove that owned directory after collecting results. --root, --versions and --archive support targeted reproduction. The CI/release gate runs this procedure before preserving the publishable archive. A local pass is not a remote workflow result.
+The runner installs the exact archive with the native DSH plugin manager and cold boots a disposable profile for each selected host. It retains the existing restart, workspace and upgrade checks for compatibility investigation. Logs and temporary fixtures stay under `.agentdeck-dev/compatibility`; remove that task-owned directory after collecting results. `--root`, `--versions` and `--archive` support targeted reproduction. The compatibility matrix is separate from npm publication, and a local pass is not a remote workflow result.
+
+The runner records each host as `passed` or `unsupported` in `results.json`. Only an explicit `AGENTDECK_CONTINUATION_DEPENDENCY` capability report can mark an unmodified host `unsupported`; module-loading errors, malformed reports, failed regressions and other command failures still fail CI. Unsupported hosts continue through the ordinary regression and upgrade checks, with continuation availability recorded separately. Explicit native-adapted checks still require the continuation contract. `fullDeclaredHostSet` means every declared matrix target was checked; `fullySupported` is true only when all declared targets passed. A matrix containing only unsupported hosts can finish successfully, but it does not establish a usable default continuation host. CI preserves the result file and logs as `dsh-compatibility-results`.
 
 ## Recorded baseline
 
 AgentDeck 0.2.4 was exercised with DSH 0.2.2-rc.3, Node.js 24, and BrowserSkill 0.5.0 for the optional browser path. The full local suite passed **173 tests, zero failures and zero skips**. TypeScript checking and package resource validation also passed. This records observed validation, not a promise of compatibility with other DSH releases or model gateways.
 
-CI and the release workflow run the source checks and the same-archive DSH matrix with isolated BrowserSkill fixtures. Their workflow records are separate from local verification.
+CI runs the source checks and the same-archive DSH matrix with isolated BrowserSkill fixtures. The Release workflow publishes the tested npm archive after the core checks and package-content checks. Matrix evidence remains separate from the npm installation contract.
 
-## Current source verification — 0.2.7 progressive batch setup
+## Historical source verification — 0.2.7 progressive batch setup
 
 AgentDeck 0.2.7 was checked locally against DSH 0.2.2-rc.3 with an isolated BrowserSkill 0.5.0 fixture installation. Client syntax checking, TypeScript checking, the source/client build and package resource validation passed. The full suite reported **251 tests: 244 passed, zero failures and 7 skipped**; the skips are optional BrowserSkill cases unavailable without the installed package/module base. This is a separate source result, not a replacement for the historical 0.2.4 live baseline above.
 
@@ -47,13 +49,68 @@ The Client panel tests render its real function through a small host-React eleme
 
 Native harnesses use a deterministic local model adapter. They do not send paid provider requests or establish model-answer quality.
 
+## Local native prerequisite and archive validation
+
+The continuation implementation uses native cooperation when the host exposes the required public contract. The optional preparation scripts support compatibility investigation in task-owned native source checkouts. Native-adapted results remain distinct from unmodified-host results and do not change the normal npm installation path.
+
+`prepare-native-prerequisites.mjs` creates private local archives for the six cooperating packages: Agent contracts, AgentLoop, subagents, delegation tools, filesystem contracts and filesystem tools. It keeps the selected published version's dependencies and exports, records source/artifact digests and original registry metadata, and explicitly labels the result as adapted. Sharing an RC.2–RC.5 build requires an exact Git comparison of all six original package source trees. RC.1 and Alpha.2 require separate implementations. The script does not build a native checkout, publish a package or modify an installed host.
+
+```sh
+node scripts/prepare-native-prerequisites.mjs \
+  --source /absolute/task-owned-native-source \
+  --versions 0.2.2-rc.2,0.2.2-rc.3,0.2.2-rc.4,0.2.2-rc.5 \
+  --output /absolute/new-native-artifact-directory
+```
+
+`prepare-native-host.mjs` installs the original published CLI and a complete SDK with those private prerequisite archives into a new, empty install project. Standard npm dependency overrides select one native dependency closure; identity checks reject duplicate native/registry instances. It does not edit the CLI manifest, implementation files, an existing installation or an active profile. Its preparation receipt is not behavioral acceptance.
+
+```sh
+node scripts/prepare-native-host.mjs \
+  --prerequisites /absolute/native-artifact-directory/native-prerequisites.json \
+  --version 0.2.2-rc.5 --output /absolute/new-isolated-host
+```
+
+`verify-native-cli.mjs` runs the 22 real CLI boundaries against one SHA-256-bound AgentDeck archive and freshly prepared installed hosts. It covers the finite budget, meaningful committed writes versus whitespace/no-op writes, manual input, uncertain receipts/effects, final acknowledgement, restart and TypeScript/Python owner shutdown. Matching Python SDK references are exported from each exact official Git tag, not taken from another host version. Select all six frozen versions for full CLI coverage; a `--versions` subset is explicitly partial and cannot finish the six-host behavior gate. Ordinary regressions, recorded replay and GUI acceptance remain separate gates; the retained round-5 evidence covers all three. `--keep-hosts` retains the owned closures for those later checks; otherwise successful host closures are released after verification.
+
+For a single prepared host, `verify-native-profile.mjs RECEIPT ARCHIVE NEW_OUTPUT` additionally uses the original native plugin-management command to install the archive and cold-boots its real profile. The profile probe verifies the loaded native module provenance, subagent/filesystem capabilities and actual loop identity after the runtime's normal profile bridge has resolved dependencies. No private resolver or prototype patch is used.
+
+Installed-host CLI fixtures require `AGENTDECK_NATIVE_HOST_ROOT`, `AGENTDECK_NATIVE_HOST_RECEIPT`, `AGENTDECK_ARCHIVE` and `AGENTDECK_ARCHIVE_SHA256`. Python cases also require `AGENTDECK_PYTHON_SOURCE_ROOT` matching that host. A live installation without the owned preparation receipt is rejected. Source-build fixtures remain available through `AGENTDECK_NATIVE_SOURCE_ROOT`, but their results alone do not prove distributable archive compatibility.
+
+### Installed six-host baseline and upgrade gates
+
+The ordinary runner accepts the same verified prerequisite descriptors without changing its default stock-host mode or removing any gate:
+
+```sh
+node scripts/verify-compatibility.mjs \
+  --archive /absolute/path/to/dsh-agentdeck-0.3.2.tgz \
+  --root /absolute/path/to/new-matrix-root \
+  --native-prerequisites /absolute/path/to/rc1/native-prerequisites.json,/absolute/path/to/rc2-rc5/native-prerequisites.json,/absolute/path/to/alpha2/native-prerequisites.json
+```
+
+The adapted mode prepares independent normal npm projects, retains original CLI integrity, and binds linking, entry checks and profile boot to that project's hoisted module closure. A module hint cannot redirect a peer that the selected CLI actually resolves elsewhere. The runner keeps all ordinary tests, native capability checks, profile checks, RC.1 → RC.5 persisted continuation and RC.5 → Alpha.2 inherited/moved workspace checks. Its results explicitly distinguish native-adapted and unmodified hosts. It releases only its marked rebuildable host directories after success.
+
+The recorded-session harness may be separate from the receipt-bound installed backend. Set `AGENTDECK_SNAPSHOT_HARNESS_ROOT` to the task-owned native checkout supplying Vitest and normalization helpers, plus the installed-host variables listed above, then run `node scripts/verify-recorded-continuation.mjs`. Do not set `AGENTDECK_NATIVE_SOURCE_ROOT` in installed-backend mode. Verification is read-only for existing recording generations; `--record` remains a separate explicit action. A harness checkout does not change which CLI or SDK profile executes.
+
+## Child model display acceptance fixture
+
+The opt-in display fixture requires an explicitly selected task-owned native source build, or the receipt-bound installed host and archive variables above, with the continuation prerequisites. It launches the real built CLI and public SDK against a local model endpoint, creates one parent and two child Sessions, and derives their `modelSelection` values through that exact native closure's public projection. Missing recorded selections or mismatched child identities fail before readiness; adapter-default effort remains omitted rather than becoming an invented fixed value.
+
+```sh
+AGENTDECK_NATIVE_SOURCE_ROOT=/absolute/path/to/task-owned-native-checkout \
+AGENTDECK_UI_EVIDENCE_ONLY=1 node scripts/serve-child-model-fixture.mjs
+```
+
+For Web mode on an installed host, `AGENTDECK_UI_PICKER_OVERLAY` may select the absolute existing exact-version `apps/web/tests/pin-browse-picker.overlay.yml` from the task-owned official source reference. It pins only the supported in-browser directory picker; the backend still runs the selected installed CLI. Never replace authentication, alter request-source headers or reuse the active GUI as evidence for a different artifact.
+
+Evidence-only mode emits `AGENTDECK_UI_EVIDENCE`, starts no Web server or browser, and awaits fixture cleanup. Without that mode the fixture starts an isolated Web page and emits `AGENTDECK_UI_READY` with the same per-Session projection evidence. The recorded Web acceptance used the installed Alpha.2 receipt and immutable AgentDeck archive in BrowserSkill instance `9893fd79`; both children rendered `deepseek-v4-flash` and `high`, child switching remained on the same identities, the values were static noninteractive spans, 500px layout had no horizontal overflow, and dark theme was checked before light was restored. Neither mode changes the active profile or installed runtime. This evidence establishes the tested fixture's rendering and interaction restrictions only; it does not establish unmodified published-native compatibility.
+
 ## Observed live checks
 
 The installed plugin was checked in the existing authenticated Harness Web UI: all 16 roles, model/reasoning controls, three independent candidates and their output caps, default selection and candidate limit, task/result views, diagnostics, and light/dark themes. Temporary drafts were discarded and the original theme restored.
 
-A separate opt-in probe used a real independent native child and the public BrowserSkill package against an already paired, verified extension. It opened only its own Agent Window, read the existing Harness page title, rejected another session ID and joined cleanup. The probe used one deterministic local model response and zero paid model calls.
+The final UI acceptance used one owned BrowserSkill Agent Window and the installed Alpha.2 fixture. It searched the generated parent session, opened both original child sessions in turn, observed their actual model/effort values, checked the static DOM properties, resized to the browser's supported 500px minimum viewport, checked dark theme and restored light theme. The exported main-frame capture records two child switches, one request, zero errors and no active traffic rules. It used one deterministic local model response and zero paid model calls.
 
-A fresh-load main-frame console capture after site-extension adjustment contained no warnings or errors during the recorded journey. This is not a browser-wide assurance and does not cover workers or unrelated extensions/pages. Raw captures and local Session histories are deliberately excluded from this repository and distributable packages.
+Console inspection after the page was loaded returned no captured console messages. This is not a browser-wide assurance and does not cover workers or unrelated extensions/pages. Raw captures and local Session histories are deliberately excluded from this repository and distributable packages.
 
 ## Reproduce
 

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "scenario": "typescript",
+  "profile": "sdk",
+  "composition": "agentdeck-bound-owner-exit",
+  "recording": "live",
+  "header": {
+    "class": "agentdeck-bound-owner-exit",
+    "pin": true,
+    "childSystemPrompts": [
+      1
+    ],
+    "childToolSchemas": [
+      1
+    ]
+  }
+}

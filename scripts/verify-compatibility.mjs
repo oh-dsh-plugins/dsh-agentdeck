@@ -8,6 +8,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { hostPackages } from './host-packages.mjs';
+import { prepareNativeHost, readNativePrerequisites } from './prepare-native-host.mjs';
 
 const exec = promisify(execFile);
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,9 +22,23 @@ assert.ok(selected.length && new Set(selected).size === selected.length);
 for (const version of selected) assert.ok(declared.includes(version), `Unsupported DSH matrix version: ${version}`);
 // The manifest orders source hosts before their persisted-upgrade targets.
 const versions = declared.filter(version => selected.includes(version));
+const prerequisitePaths = option('--native-prerequisites')?.split(',').map(path => resolve(path));
+const nativeArtifacts = new Map();
+if (prerequisitePaths) {
+  for (const path of prerequisitePaths) {
+    const manifest = JSON.parse(await readFile(path, 'utf8'));
+    for (const cell of manifest.versions) if (versions.includes(cell.version)) {
+      assert.ok(!nativeArtifacts.has(cell.version), 'Duplicate native artifacts: ' + cell.version);
+      await readNativePrerequisites(path, cell.version);
+      nativeArtifacts.set(cell.version, path);
+    }
+  }
+  for (const version of versions) assert.ok(nativeArtifacts.has(version), 'Missing prepared native artifacts: ' + version);
+}
+const nativeAdapted = prerequisitePaths !== undefined;
 const env = { ...process.env };
 for (const key of Object.keys(env)) {
-  if (key.startsWith('DSH_') || ['NODE_PATH', 'NODE_OPTIONS', 'AGENTDECK_DSH_ROOT'].includes(key)) delete env[key];
+  if (key.startsWith('DSH_') || key.startsWith('AGENTDECK_') || ['NODE_PATH', 'NODE_OPTIONS'].includes(key)) delete env[key];
 }
 const marker = join(root, '.agentdeck-compatibility.json');
 await mkdir(root, { recursive: true });
@@ -38,7 +53,13 @@ async function run(command, argv, cwd, log, extra = {}) {
     throw new Error('Command failed (' + error.code + '); see ' + log + '\n' + String(error.stdout ?? error.stderr ?? '').slice(-2500));
   }
 }
-const hostOf = version => join(root, version, 'host', 'lib', 'node_modules', '@deepseek-ai', 'dsh');
+const hostOf = version => nativeAdapted
+  ? join(root, version, 'host', 'node_modules', '@deepseek-ai', 'dsh')
+  : join(root, version, 'host', 'lib', 'node_modules', '@deepseek-ai', 'dsh');
+const cellEnv = version => ({ AGENTDECK_DSH_ROOT: hostOf(version), AGENTDECK_EXPECT_DSH_VERSION: version,
+  ...(nativeAdapted ? { AGENTDECK_DSH_MODULE_ROOT: join(root, version, 'host', 'node_modules'),
+    AGENTDECK_DSH_CLOSURE_ROOT: join(root, version, 'host'),
+    AGENTDECK_NATIVE_HOST_RECEIPT: join(root, version, 'host', '.agentdeck-native-host.json') } : {}) });
 async function prepare(version) {
   const cell = join(root, version); await mkdir(cell, { recursive: true });
   const host = hostOf(version);
@@ -46,6 +67,11 @@ async function prepare(version) {
   try { assert.equal(await realpath(prefix), prefix); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   assert.equal(dirname(prefix), cell); assert.equal(dirname(cell), root);
   await rm(prefix, { recursive: true, force: true });
+  if (nativeAdapted) {
+    await prepareNativeHost({ prerequisites: nativeArtifacts.get(version), version, output: prefix });
+    console.log('Prepared native-adapted DSH ' + version);
+    return;
+  }
   await run('npm', ['install', '--global', '--prefix', prefix, '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '@deepseek-ai/dsh@' + version], cell, join(cell, 'host-install.log'));
   // The CLI declares public SDK contracts as development dependencies. Install
   // that published exact set too; never fill missing contracts from a global host.
@@ -82,6 +108,7 @@ async function verifyNativeProfile(host, cell, version, archive, sha256) {
   const isolation = await mkdtemp(join(cell, 'native-profile-'));
   const patch = join(isolation, 'presets.patch.yml');
   const bootEnv = {
+    ...cellEnv(version),
     DSH_HOME: join(isolation, 'home'), DSH_AGENTS_HOME: join(isolation, 'agents'),
     pnpm_config_store_dir: join(root, 'native-pnpm-store'),
     PATH: dirname(process.execPath) + delimiter + env.PATH,
@@ -130,21 +157,34 @@ for (const version of versions) {
     await symlink(join(candidate, item), join(project, item));
   }
   for (const name of ['scripts', 'test', 'src', '.github']) await cp(join(source, name), join(project, name), { recursive: true });
-  await run(process.execPath, ['scripts/link-host.mjs'], project, join(cell, 'link.log'), { AGENTDECK_DSH_ROOT: host, AGENTDECK_EXPECT_DSH_VERSION: version });
+  await run(process.execPath, ['scripts/link-host.mjs'], project, join(cell, 'link.log'), cellEnv(version));
   // Resolve from the fixture and the installed plugin independently. Every native
   // entry must be inside this selected host, never the developer's global install.
-  const check = "import assert from 'node:assert/strict'; import {createRequire} from 'node:module'; import {realpath,readFile} from 'node:fs/promises'; import {join,sep} from 'node:path'; import {pathToFileURL} from 'node:url'; const host=await realpath(process.env.AGENTDECK_DSH_ROOT); for(const base of ['package.json','node_modules/dsh-agentdeck/package.json','node_modules/@wxg-prc-cpg/browser-skill-dsh-plugin/package.json']) {const req=createRequire(pathToFileURL(join(process.cwd(),base))); for(const name of ['@deepseek-ai/cordis','@deepseek-ai/cordis-plugin-loader','@deepseek-ai/dsh-tools','@deepseek-ai/dsh-agent','@deepseek-ai/dsh-subagent','@deepseek-ai/dsh-session-query']) {const path=await realpath(req.resolve(name)); assert.ok(path.startsWith(host+sep),base+' resolved foreign '+name+': '+path);}} await import('dsh-agentdeck'); await import('dsh-agentdeck/role'); await import('dsh-agentdeck/client'); console.log(JSON.stringify({host,version:process.env.AGENTDECK_EXPECT_DSH_VERSION,entries:'loaded',nativeClosure:'isolated'}));";
+  const check = "import assert from 'node:assert/strict'; import {createRequire} from 'node:module'; import {realpath,readFile} from 'node:fs/promises'; import {join,sep} from 'node:path'; import {pathToFileURL} from 'node:url'; const host=await realpath(process.env.AGENTDECK_DSH_ROOT); const closure=await realpath(process.env.AGENTDECK_DSH_CLOSURE_ROOT || host); for(const base of ['package.json','node_modules/dsh-agentdeck/package.json','node_modules/@wxg-prc-cpg/browser-skill-dsh-plugin/package.json']) {const req=createRequire(pathToFileURL(join(process.cwd(),base))); for(const name of ['@deepseek-ai/cordis','@deepseek-ai/cordis-plugin-loader','@deepseek-ai/dsh-tools','@deepseek-ai/dsh-agent','@deepseek-ai/dsh-subagent','@deepseek-ai/dsh-session-query']) {const path=await realpath(req.resolve(name)); assert.ok(path.startsWith(closure+sep),base+' resolved foreign '+name+': '+path);}} await import('dsh-agentdeck'); await import('dsh-agentdeck/role'); await import('dsh-agentdeck/client'); console.log(JSON.stringify({host,version:process.env.AGENTDECK_EXPECT_DSH_VERSION,entries:'loaded',nativeClosure:'isolated'}));";
   // Client is a browser IIFE, so its public entry is resolved/read separately by
   // existing client contract tests rather than evaluated as a server module.
   const serverCheck = check.replace("await import('dsh-agentdeck/client');", "");
-  await run(process.execPath, ['--input-type=module', '-e', serverCheck], project, join(cell, 'entry-proof.log'), { AGENTDECK_DSH_ROOT: host, AGENTDECK_EXPECT_DSH_VERSION: version });
+  await run(process.execPath, ['--input-type=module', '-e', serverCheck], project, join(cell, 'entry-proof.log'), cellEnv(version));
+  // Only an explicit missing-contract report is nonfatal on an unmodified host.
+  // Ordinary tests still run, and an adapted host must provide the full contract.
+  const continuationContract = JSON.parse(await run(process.execPath, ['scripts/probe-continuation-contract.mjs', '--report'], project, join(cell, 'continuation-contract.log'), cellEnv(version)));
+  assert.ok(continuationContract.required === true && ['supported', 'unsupported'].includes(continuationContract.status), 'Invalid continuation capability report');
+  if (continuationContract.status === 'unsupported') {
+    assert.equal(continuationContract.code, 'AGENTDECK_CONTINUATION_DEPENDENCY');
+    assert.ok(typeof continuationContract.reason === 'string' && continuationContract.reason.trim(), 'Missing unsupported-host reason');
+    assert.equal(nativeAdapted, false, 'A native-adapted host must provide the continuation contract');
+  } else {
+    assert.ok(continuationContract.nativeContinuationContract >= 1 && continuationContract.textMutationEventsVersion === 1, 'Incomplete continuation capability report');
+  }
   const tests = (await readdir(join(project, 'test'))).filter(name => name.endsWith('.test.mjs')).sort().map(name => 'test/' + name);
-  const output = await run(process.execPath, ['--test', '--test-reporter=spec', ...tests], project, join(cell, 'tests.log'), { AGENTDECK_EXPECT_DSH_VERSION: version, AGENTDECK_BROWSER_MODULE_BASE: project });
+  const output = await run(process.execPath, ['--test', '--test-reporter=spec', ...tests], project, join(cell, 'tests.log'), { ...cellEnv(version), AGENTDECK_BROWSER_MODULE_BASE: project });
   const counts = output.split('\n').filter(line => /(?:tests|pass|fail|skipped|cancelled) \d+$/.test(line));
   assert.ok(counts.some(line => /fail 0$/.test(line)) && counts.some(line => /skipped 0$/.test(line)), 'All fixture tests must execute and pass');
-  results.push({ version, sha256, counts, entryProof: 'isolated' });
+  const status = continuationContract.status === 'supported' ? 'passed' : 'unsupported';
+  results.push({ version, sha256, status, continuationContract, counts, entryProof: 'isolated', nativeAdapted, unmodifiedHost: !nativeAdapted });
   await writeFile(join(root, 'results.json'), JSON.stringify({ archive, sha256, results }, null, 2));
-  console.log('Passed DSH ' + version + ': ' + counts.join(', '));
+  if (status === 'unsupported') console.log('Unsupported DSH ' + version + ': ' + continuationContract.reason + '; ordinary regressions passed: ' + counts.join(', '));
+  else console.log('Passed DSH ' + version + ': ' + counts.join(', '));
   if (upgrade && (version === '0.2.2-rc.1' || version === '0.2.2-rc.5')) {
     const phase = version === '0.2.2-rc.1' ? 'create' : 'resume';
     await run(process.execPath, ['scripts/probe-upgrade.mjs', phase, data], project, join(root, 'upgrade-' + phase + '.log'), { AGENTDECK_EXPECT_DSH_VERSION: version });
@@ -185,6 +225,10 @@ for (const version of versions) {
 }
 if (upgrade) console.log('Passed persisted rc.1 -> rc.5 continuation');
 assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), sha256, 'Archive changed during verification');
-const summary = { archive, sha256, results, upgrade, workspaceProofs };
+const summary = { archive, sha256, results, upgrade, workspaceProofs, nativeAdapted,
+  hostKind: nativeAdapted ? 'native-adapted-installed-hosts' : 'unmodified-installed-hosts',
+  fullDeclaredHostSet: results.length === declared.length,
+  fullySupported: results.length === declared.length && results.every(result => result.status === 'passed') };
 await writeFile(join(root, 'results.json'), JSON.stringify(summary, null, 2) + '\n');
-console.log(JSON.stringify({ archive, sha256, versions: results.map(item => item.version), upgrade, workspaceProofs }, null, 2));
+console.log(JSON.stringify({ archive, sha256, versions: results.map(item => ({ version: item.version, status: item.status })),
+  fullySupported: summary.fullySupported, upgrade, workspaceProofs }, null, 2));

@@ -75,8 +75,6 @@ jobs:
         run: npm run check:pack
       - name: Pack the tested build
         run: mkdir -p artifacts && npm pack --ignore-scripts --pack-destination artifacts
-      - name: Verify the same archive with native DSH install and upgrades
-        run: npm run test:compatibility
       - name: Preserve the tested npm archive
         uses: actions/upload-artifact@v7.0.2
         with:

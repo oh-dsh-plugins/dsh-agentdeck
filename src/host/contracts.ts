@@ -1,11 +1,12 @@
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { RuntimeAgent, RoleSnapshot, RunRecord, EffectiveSelection, JsonObject } from './types.js';
+import type { ContinuationBinding } from './continuation.js';
 
 /** Agent handles remain opaque identities: adapters must forward the original object. */
 export interface TaskCommands {
-  invoke(presetId: string | undefined, args: Record<string, unknown>, outer: ToolRunContext, snapshot?: RoleSnapshot): Promise<string>;
+  invoke(presetId: string | undefined, args: Record<string, unknown>, outer: ToolRunContext, snapshot?: RoleSnapshot, binding?: ContinuationBinding): Promise<string>;
   send(actor: RuntimeAgent, childId: string, text: string, signal: AbortSignal): Promise<string>;
-  interrupt(actor: RuntimeAgent, childId: string): void;
+  interrupt(actor: RuntimeAgent, childId: string): void | Promise<void>;
   dispose(): Promise<void>;
 }
 export interface NativeEvent { type: string; seq?: number; data: Record<string, unknown> }

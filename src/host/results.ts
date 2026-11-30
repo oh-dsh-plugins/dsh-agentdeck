@@ -1,6 +1,20 @@
 import { createHash } from 'node:crypto';
-import type { RunRecord } from './types.js';
+import type { RoleSnapshot, RunRecord } from './types.js';
 import { record, type ResultQueries } from './contracts.js';
+import { parseCompletionReport } from './result-report.js';
+
+/** Project only immutable historical settings; a read must never migrate a task. */
+export function executionPolicy(snapshot?: RoleSnapshot) {
+  if (!snapshot) return { version: null, recovery: 'unknown', limits: null };
+  if (snapshot.policyVersion === 2) return { version: 2, recovery: 'native', limits: null };
+  const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  const input = [snapshot.budget?.elasticTokens, snapshot.budget?.safeInputTokens].filter(value => value !== undefined);
+  return { version: 1, recovery: 'legacy', limits: {
+    inputTokens: input.length && input.every(positive) ? Math.min(...input as number[]) : null,
+    targetTokens: positive(snapshot.budget?.targetTokens) ? snapshot.budget.targetTokens : null,
+    outputTokens: positive(snapshot.model.maxTokens) ? snapshot.model.maxTokens : null,
+  } };
+}
 
 export class ResultRevisionError extends Error {
   constructor() { super('Result revision is missing or changed. Reload the first page.'); }
@@ -42,10 +56,9 @@ export async function readRunResult(queries: ResultQueries, run: RunRecord, offs
   }
   const provisionalText = !finalText.trim() && Boolean(lastNonblankText);
   const rawText = provisionalText ? lastNonblankText : finalText;
-  const candidate = finalText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  let report: Record<string, unknown> | undefined;
-  try { const value: unknown = JSON.parse(candidate); if (record(value)) report = value; } catch { /* Plain final answers remain available. */ }
-  const validStatus = typeof report?.status === 'string' && ['completed', 'partial', 'failed', 'cancelled'].includes(report.status);
+  const parsed = parseCompletionReport(finalText);
+  const report = parsed.value;
+  const validStatus = parsed.valid;
   const terminal = record(nativeStop) ? nativeStop.kind : undefined;
   const known = terminal === 'completed' || terminal === 'error' || terminal === 'aborted' || terminal === 'interrupted' || terminal === 'max-tokens';
   const unknown = ended && !known;
@@ -100,6 +113,8 @@ export async function readRunResult(queries: ResultQueries, run: RunRecord, offs
     childId: run.childId, status, summary: (typeof report?.summary === 'string' ? report.summary : finalText).slice(0, Math.min(2000, budget)),
     ...details, limitations: [...details.limitations, ...diagnostics], diagnostics, resultRevision, ...page(rawText),
     ...(provisionalText ? { provisionalText } : {}), ...(nativeStopTruncated ? { nativeStopTruncated } : {}),
+    report: { format: parsed.format, valid: parsed.valid, reason: parsed.reason },
+    nativeOutcome: known ? terminal : ended ? 'unknown' : null,
     usage: Object.values(usage).some(value => value !== null) ? usage : null, nativeStop: stop,
   };
 }

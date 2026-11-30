@@ -3,7 +3,9 @@ import * as nativeSubagent from '@deepseek-ai/dsh-tool-subagent';
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { HostContext, RoleSnapshot, RuntimeAgent } from './types.js';
-import type { TaskCommands } from './contracts.js';
+import { record, type TaskCommands } from './contracts.js';
+import type { ContinuationBinding } from './continuation.js';
+import type { LogicalSettlementReview, LogicalFinalCommit, LogicalOwnerClose, NativeContinuationReceipt } from './continuation-coordinator.js';
 import { activationSession } from './sessions.js';
 
 export class NativeDelegationFailure extends Error {
@@ -11,6 +13,27 @@ export class NativeDelegationFailure extends Error {
   constructor(message: string, readonly noChildAccepted: boolean, code?: string) {
     super(message); this.name = 'NativeDelegationFailure'; this.code = code ?? 'AGENTDECK_NATIVE_FAILED';
   }
+}
+
+export interface LogicalReattachment {
+  binding: ContinuationBinding; expectedCut: number; resultStartSeq: number; signal: AbortSignal;
+  reconcile(session: LogicalSettlementReview['child']['session'], signal: AbortSignal, receipts: Pick<LogicalSettlementReview, 'continuationReceipt'>): Promise<void>;
+}
+export interface SettlementStartService {
+  readonly settlementContinuationVersion: number;
+  reattachSettlement(parent: RuntimeAgent, request: LogicalReattachment): Promise<unknown>;
+  reconcileFinalDelivery(parent: RuntimeAgent, binding: ContinuationBinding, receipt: NativeContinuationReceipt, signal?: AbortSignal): Promise<unknown>;
+  bindSettlementStart(token: ToolRunContext['token'], parent: NonNullable<ToolRunContext['agent']>, binding: ContinuationBinding): () => Promise<void>;
+  registerSettlementCoordinator(name: string, review: (request: LogicalSettlementReview) => Promise<void>, options: { onFinalCommitted: (request: LogicalFinalCommit) => Promise<void>; onOwnerClosed: (request: LogicalOwnerClose) => Promise<void> }): () => Promise<void>;
+}
+function supportsSettlementStart(value: unknown): value is SettlementStartService {
+  return record(value) && typeof value.settlementContinuationVersion === 'number' && value.settlementContinuationVersion >= 1
+    && typeof value.bindSettlementStart === 'function' && typeof value.registerSettlementCoordinator === 'function'
+    && typeof value.reattachSettlement === 'function' && typeof value.reconcileFinalDelivery === 'function';
+}
+export function settlementStartService(value: unknown): SettlementStartService {
+  if (supportsSettlementStart(value)) return value;
+  throw new NativeDelegationFailure('The host lacks durable pre-notification continuation APIs. No child was started; do not silently disable recovery or substitute a prompt workaround.', true, 'AGENTDECK_CONTINUATION_DEPENDENCY');
 }
 
 /** Each fixed capability is private; source lookup never changes the real caller. */
@@ -40,8 +63,10 @@ export class NativeDelegator implements TaskCommands {
     pending.catch(() => { if (this.entries.get(identity) === pending) this.entries.delete(identity); });
     return pending;
   }
-  async invoke(presetId: string | undefined, args: Record<string, unknown>, outer: ToolRunContext, snapshot?: RoleSnapshot): Promise<string> {
+  async invoke(presetId: string | undefined, args: Record<string, unknown>, outer: ToolRunContext, snapshot?: RoleSnapshot, binding?: ContinuationBinding): Promise<string> {
     if (!outer.agent) throw new NativeDelegationFailure('Native delegation requires a real calling Agent.', true);
+    const logical = binding === undefined ? undefined : Object.freeze({ ...binding });
+    const settlement = logical === undefined ? undefined : settlementStartService(this.ctx.subagents);
     const { pipeline, prepared } = await (async () => {
       outer.signal.throwIfAborted();
       const entry = await this.entry(presetId, snapshot?.policyVersion === 1 ? snapshot.model.maxTokens : undefined);
@@ -59,33 +84,53 @@ export class NativeDelegator implements TaskCommands {
       if (error instanceof NativeDelegationFailure) throw error;
       throw new NativeDelegationFailure(error instanceof Error ? error.message : String(error), true);
     });
-    const beforeDispatch = prepared.kind !== 'dispatch';
-    const dispatched = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared;
-    // Native capacity is reserved before activation. Trust the typed tool-body
-    // refusal, not text or an error emitted by the post-execute pipeline.
-    const error = !beforeDispatch && dispatched.kind === 'post-result' && dispatched.result.isError
-      ? dispatched.result.error : undefined;
-    const refusal = error?.info?.name === 'SubagentError' && error.info.code === 'ACTIVATION_LIMIT_REACHED'
-      ? new NativeDelegationFailure(error.message, true, error.info.code) : undefined;
-    const result = await pipeline.complete(prepared.exec, dispatched).catch(error => {
-      if (!beforeDispatch && !refusal) throw error;
-      throw new NativeDelegationFailure(error instanceof Error ? error.message : String(error), true);
-    });
-    for (const context of result.additionalContexts ?? []) outer.deferContext(context);
-    if (result.isError) {
-      throw new NativeDelegationFailure(result.error.message, beforeDispatch || refusal !== undefined, result.error.info?.code);
+    let releaseSettlement: (() => Promise<void>) | undefined;
+    if (prepared.kind === 'dispatch' && logical !== undefined) {
+      try { releaseSettlement = settlement!.bindSettlementStart(prepared.exec.token, outer.agent, logical); }
+      catch (error) {
+        const failure = new NativeDelegationFailure(error instanceof Error ? error.message : String(error), true, 'AGENTDECK_CONTINUATION_BINDING');
+        await pipeline.complete(prepared.exec, { kind: 'final-result', result: {
+          isError: true, content: [{ type: 'text', text: failure.message }], error: { message: failure.message, info: { name: failure.name, code: failure.code } },
+        } });
+        throw failure;
+      }
     }
-    if (refusal) throw refusal;
-    if (result.concludesTurn) outer.concludeTurn();
-    try { return await activationSession(result.value, outer.agent, outer.signal, this.ctx.subagents); }
-    catch (error) { throw new NativeDelegationFailure(`Native child was accepted but its Session identity could not be resolved: ${error instanceof Error ? error.message : String(error)}. Reconcile the existing startup; do not repeat it.`, false); }
+    try {
+      const beforeDispatch = prepared.kind !== 'dispatch';
+      const dispatched = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared;
+      // Native capacity is reserved before activation. Trust the typed tool-body
+      // refusal, not text or an error emitted by the post-execute pipeline.
+      const error = !beforeDispatch && dispatched.kind === 'post-result' && dispatched.result.isError
+        ? dispatched.result.error : undefined;
+      const refusal = error?.info?.name === 'SubagentError' && error.info.code === 'ACTIVATION_LIMIT_REACHED'
+        ? new NativeDelegationFailure(error.message, true, error.info.code) : undefined;
+      const result = await pipeline.complete(prepared.exec, dispatched).catch(error => {
+        if (!beforeDispatch && !refusal) throw error;
+        throw new NativeDelegationFailure(error instanceof Error ? error.message : String(error), true);
+      });
+      for (const context of result.additionalContexts ?? []) outer.deferContext(context);
+      if (result.isError) {
+        throw new NativeDelegationFailure(result.error.message, beforeDispatch || refusal !== undefined, result.error.info?.code);
+      }
+      if (refusal) throw refusal;
+      if (result.concludesTurn) outer.concludeTurn();
+      try {
+        const childId = await activationSession(result.value, outer.agent, outer.signal, this.ctx.subagents);
+        if (logical !== undefined && childId !== logical.childId) throw new Error('Native acceptance does not match the durably enrolled child identity.');
+        return childId;
+      } catch (error) { throw new NativeDelegationFailure(`Native child was accepted but its Session identity could not be resolved: ${error instanceof Error ? error.message : String(error)}. Reconcile the existing startup; do not repeat it.`, false); }
+    } finally { await releaseSettlement?.(); }
   }
   async send(actor: RuntimeAgent, childId: string, text: string, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();
     return this.ctx.subagents.sendMessage(actor, childId as Parameters<HostContext['subagents']['sendMessage']>[1], [{ type: 'text', text }], { signal });
   }
-  interrupt(actor: RuntimeAgent, childId: string): void {
+  async interrupt(actor: RuntimeAgent, childId: string): Promise<void> {
+    const child = this.ctx.agents.get(childId as RuntimeAgent['id']);
     this.ctx.subagents.interrupt(childId as Parameters<HostContext['subagents']['interrupt']>[0], { kind: 'ancestor', agent: actor });
+    // Native interruption is a synchronous stop request, not a durable receipt.
+    // Capture the exact live child before it can detach, then join its checkpoint.
+    if (child !== undefined) await child.ctx.sessions.flush(child.session);
   }
   async dispose(): Promise<void> {
     this.closed = true;

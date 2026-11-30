@@ -46,5 +46,15 @@ jobs:
         run: npm run check:pack
       - name: Pack one compatibility candidate
         run: mkdir -p artifacts && npm pack --ignore-scripts --pack-destination artifacts
-      - name: Verify the same archive with native DSH install and upgrades
+      - name: Check host compatibility and report unsupported versions
         run: npm run test:compatibility
+      - name: Preserve compatibility results and logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dsh-compatibility-results
+          path: |
+            .agentdeck-dev/compatibility/results.json
+            .agentdeck-dev/compatibility/**/*.log
+          if-no-files-found: warn
+          retention-days: 7

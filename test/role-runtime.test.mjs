@@ -105,6 +105,8 @@ test('native scoped skill loader preserves snapshot content and complete workspa
     assert.match(prompt, /Keep fixture evidence attributable/);
     assert.match(prompt, /Preserve \{\{literal-template-text\}\} exactly/);
     assert.match(prompt, /evidence: Use when reading evidence/);
+    assert.match(prompt, /For a final handoff, prefer a JSON object/);
+    assert.doesNotMatch(prompt, /agentdeck-result-v1/, 'historical policy-one prompt and fixed-context footprint stay unchanged');
     assert.doesNotMatch(prompt, /Read the requested evidence and cite exact source locations/);
     const meter = agent.ctx.get('tokenMeter');
     const estimate = (subject, value) => meter.measure(subject.session, { config: ROUTE, tools: value.tools }).totalTokens + meter.estimateMessage(createSystemMessage(renderPrompt(value)));

@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { ContinuationRecord } from './continuation.js';
+import type { ContinuationWorkRecord } from './continuation-work.js';
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
 import type { HostContext, OverrideRecord, RoleSnapshot, RunRecord } from './types.js';
@@ -15,10 +18,36 @@ const snapshotSchema = z.discriminatedUnion('policyVersion', [
 ]);
 const runSchema = z.object({ id: z.string(), roleId: z.string(), revision: z.string(), parentId: z.string(), childId: z.string().optional(), description: z.string(), createdAt: z.number(), phase: z.enum(['starting', 'accepted', 'uncertain', 'failed']), error: z.string().optional(), model: z.record(z.string(), z.unknown()).optional(), fallback: z.object({ to: z.enum(['general', 'native']), reason: z.string() }).optional(), decision: z.object({ candidateId: z.string(), roleRevision: z.string(), source: z.enum(['default', 'recommended', 'legacy-route']), reason: z.string().optional() }).optional(), workspaceCut: workspaceCutSchema.optional() });
 
+const safeCount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const continuationReceiptSchema = z.object({
+  state: z.enum(['pending', 'claimed', 'canceled']), messageId: z.string().min(1), digest: z.string().regex(/^[a-f0-9]{64}$/),
+  checkedCut: safeCount, admittedAt: safeCount,
+}).refine(value => value.checkedCut > value.admittedAt, 'Receipt must include its admitted event.');
+const continuationSchema = z.object({
+  id: z.string().min(1), revision: safeCount, parentId: z.string().min(1), snapshotId: z.string().min(1), createdAt: safeCount,
+  binding: z.object({ childId: z.string().min(1), logicalKey: z.string().min(1), finalNoticeId: z.string().min(1), coordinator: z.string().min(1) }),
+  policy: z.object({ enabled: z.boolean(), maxContinuations: safeCount }),
+  phase: z.enum(['running', 'reserved', 'continuing', 'finalizing', 'settled', 'cancelled']),
+  resultStartSeq: safeCount, checkpointCut: safeCount, progressSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER),
+  progressKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)), episode: safeCount, continuations: safeCount,
+  attempt: z.object({ messageId: z.string().min(1), content: z.string(), reviewCut: safeCount, notBefore: safeCount, receipt: continuationReceiptSchema.optional() }).optional(),
+  final: z.object({ kind: z.string(), reason: z.string(), cut: safeCount, receipt: continuationReceiptSchema.optional() }).optional(),
+}).refine(value => value.id === value.binding.logicalKey && value.continuations <= value.policy.maxContinuations
+  && value.resultStartSeq <= value.checkpointCut
+  && (!['reserved', 'continuing'].includes(value.phase) || value.attempt !== undefined)
+  && (!['finalizing', 'settled'].includes(value.phase) || value.final !== undefined)
+  && (value.phase !== 'settled' || value.final?.receipt !== undefined), 'Invalid logical continuation checkpoint.');
+
+const workSchema = z.object({
+  id: z.string().regex(/^[a-f0-9]{64}$/), logicalKey: z.string().min(1), childId: z.string().min(1), snapshotId: z.string().min(1),
+  callId: z.string().min(1), name: z.string().min(1), key: z.string().regex(/^[a-f0-9]{64}$/),
+  before: z.string().regex(/^[a-f0-9]{64}$/).nullable(), after: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
 // Domain validates the public parse contract; the host and plugin may use different Zod minor typings.
 export const storeSpec = defineDomain({
   name: 'dsh_agentdeck', version: 1, layout: 'per-record',
-  tables: { overrides: { valueSchema: overrideSchema }, snapshots: { valueSchema: snapshotSchema }, runs: { valueSchema: runSchema } },
+  tables: { overrides: { valueSchema: overrideSchema }, snapshots: { valueSchema: snapshotSchema }, runs: { valueSchema: runSchema }, continuations: { valueSchema: continuationSchema }, work: { valueSchema: workSchema } },
 } as any);
 
 export function textRevision(text: string): string { return createHash('sha256').update(text).digest('hex'); }
@@ -33,14 +62,82 @@ export class WriteOutcomeUnknownError extends Error {
 /** Owns plugin data, never the active profile's composition. */
 export class AgentDeckStore {
   private serial = Promise.resolve();
-  private constructor(private readonly domain: any) {}
+  private needsReopen = false;
+  private constructor(private domain: any, private readonly reopen: () => Promise<any>) {}
   static async open(ctx: HostContext): Promise<AgentDeckStore> {
     const facility = ctx.get('storageDomain');
     if (!facility) throw new Error('AgentDeck requires the native storageDomain service for durable configuration and resume snapshots.');
     const domain = await (facility as any).open(storeSpec);
-    return new AgentDeckStore(domain);
+    return new AgentDeckStore(domain, () => (facility as any).open(storeSpec));
   }
-  private table(name: 'overrides' | 'snapshots' | 'runs'): any { return this.domain.table(name); }
+  private table(name: 'overrides' | 'snapshots' | 'runs' | 'continuations' | 'work'): any {
+    if (this.needsReopen) throw new WriteOutcomeUnknownError('AgentDeck storage must reopen before an uncertain checkpoint can be reconciled.');
+    return this.domain.table(name);
+  }
+  getContinuation(id: string): ContinuationRecord | undefined { return this.table('continuations').get(id); }
+  pendingContinuations(parentId?: string): ContinuationRecord[] {
+    return [...this.table('continuations').entries()].map(([, value]: any) => value)
+      .filter((value: ContinuationRecord) => value.phase !== 'settled' && value.phase !== 'cancelled' && (parentId === undefined || value.parentId === parentId));
+  }
+  /** Closed execution records may still own a previously admitted parent input. */
+  settledContinuations(parentId?: string): ContinuationRecord[] {
+    return [...this.table('continuations').entries()].map(([, value]: any) => value)
+      .filter((value: ContinuationRecord) => value.phase === 'settled' && value.final?.receipt !== undefined && (parentId === undefined || value.parentId === parentId));
+  }
+  /** Compare and commit one checkpoint; replaying an identical durable value is a no-op. */
+  async continuation(value: ContinuationRecord, expectedRevision?: number): Promise<void> {
+    await this.mutate(async () => {
+      const parsed = continuationSchema.parse(value);
+      const current = this.getContinuation(value.id);
+      if (current && isDeepStrictEqual(current, parsed)) return;
+      if (current ? current.revision !== expectedRevision || value.revision !== current.revision + 1 : expectedRevision !== undefined || value.revision !== 0) {
+        throw new Error('Logical continuation checkpoint changed; reconcile before another write.');
+      }
+      if (current && (!isDeepStrictEqual(current.binding, value.binding) || current.parentId !== value.parentId || current.snapshotId !== value.snapshotId
+        || current.createdAt !== value.createdAt || current.resultStartSeq !== value.resultStartSeq || !isDeepStrictEqual(current.policy, value.policy))) {
+        throw new Error('Logical continuation cannot change its owned task, route snapshot or policy identity.');
+      }
+      if (current && (current.phase === 'settled' || current.phase === 'cancelled')) throw new Error('A closed logical task cannot be reenrolled.');
+      try { await this.table('continuations').put(value.id, parsed); }
+      catch (error) {
+        this.needsReopen = true;
+        throw new WriteOutcomeUnknownError('Logical continuation durability is uncertain; reopen and reconcile without redelivery.', error);
+      }
+    });
+  }
+  getWork(id: string): ContinuationWorkRecord | undefined { return this.table('work').get(id); }
+  works(logicalKey: string): ContinuationWorkRecord[] {
+    return [...this.table('work').entries()].map(([, value]: any) => value).filter((value: ContinuationWorkRecord) => value.logicalKey === logicalKey);
+  }
+  /** Mutation facts are immutable and cannot be rebound to another logical task. */
+  async work(value: ContinuationWorkRecord): Promise<void> {
+    await this.mutate(async () => {
+      const parsed = workSchema.parse(value);
+      const existing = this.getWork(value.id);
+      if (existing) {
+        if (!isDeepStrictEqual(existing, parsed)) throw new Error('A committed-work identity cannot change its evidence.');
+        return;
+      }
+      const owner = this.getContinuation(value.logicalKey);
+      if (!owner || owner.binding.childId !== value.childId || owner.snapshotId !== value.snapshotId || ['settled', 'cancelled'].includes(owner.phase)) {
+        throw new Error('Committed work requires an exact enrolled, unclosed task.');
+      }
+      try { await this.table('work').put(value.id, parsed); }
+      catch (error) {
+        this.needsReopen = true;
+        throw new WriteOutcomeUnknownError('Committed-work durability is uncertain; reconcile without repeating the mutation.', error);
+      }
+    });
+  }
+  /** Refresh the durable view after uncertainty. This never retries the failed write. */
+  async reconcileContinuationStorage(): Promise<void> {
+    await this.mutate(async () => {
+      if (!this.needsReopen) return;
+      await this.domain.close();
+      this.domain = await this.reopen();
+      this.needsReopen = false;
+    });
+  }
   overrides(): OverrideRecord[] { return [...this.table('overrides').entries()].map(([, value]: any) => value).sort((a, b) => a.id.localeCompare(b.id)); }
   snapshots(): RoleSnapshot[] { return [...this.table('snapshots').entries()].map(([, value]: any) => value); }
   runs(): RunRecord[] { return [...this.table('runs').entries()].map(([, value]: any) => value).sort((a, b) => b.createdAt - a.createdAt); }
@@ -54,7 +151,12 @@ export class AgentDeckStore {
       const current = this.getRun(value.id);
       if (current?.childId && !value.childId) return;
       if (current?.childId && value.childId !== current.childId) throw new Error('A startup receipt cannot change its accepted child identity.');
-      await this.table('runs').put(value.id, value);
+      if (isDeepStrictEqual(current, value)) return;
+      try { await this.table('runs').put(value.id, value); }
+      catch (error) {
+        this.needsReopen = true;
+        throw new WriteOutcomeUnknownError('Startup receipt durability is uncertain; reopen and reconcile without dispatching again.', error);
+      }
     });
   }
   async save(id: string, text: string, expectedRevision?: string, validate?: () => Promise<void>): Promise<OverrideRecord> {

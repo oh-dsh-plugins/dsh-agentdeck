@@ -28,6 +28,25 @@ try {
   for (const name of ['scene_agent_catalog', 'scene_agent_start', 'scene_agent_control', 'scene_agent_result']) {
     assert.equal(names.filter(value => value === name).length, 1, `Expected one active ${name}`);
   }
+  const receiptPath = process.env.AGENTDECK_NATIVE_HOST_RECEIPT;
+  if (receiptPath) {
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    assert.equal(receipt.purpose, 'agentdeck-isolated-native-adapted-host');
+    assert.equal(receipt.status, 'prepared');
+    assert.equal(await realpath(receipt.host), host);
+    assert.equal(receipt.version, expectedVersion);
+    const closure = (await realpath(receipt.modules)) + sep;
+    for (const name of ['@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-agent-loop', '@deepseek-ai/dsh-subagent', '@deepseek-ai/dsh-tool-subagent', '@deepseek-ai/dsh-fs', '@deepseek-ai/dsh-tool-fs']) {
+      const path = await realpath(installedRequire.resolve(name + '/package.json'));
+      assert.ok(path.startsWith(closure), `Profile resolved foreign native package ${name}: ${path}`);
+      const metadata = JSON.parse(await readFile(path, 'utf8'));
+      assert.equal(metadata.agentdeckNative?.buildId, receipt.buildId);
+    }
+    assert.equal(boot.ctx.get('subagents').settlementContinuationVersion, 1);
+    assert.equal(boot.ctx.get('fs').textMutationEventsVersion, 1);
+    const { default: AgentLoop } = await nativeImport('@deepseek-ai/dsh-agent-loop');
+    assert.ok(boot.ctx.get('agentLoop') instanceof AgentLoop, 'The actual configured loop must belong to this same native closure.');
+  }
   const own = (await realpath(installed)) + sep;
   for (const name of ['dsh-agentdeck', 'dsh-agentdeck/role', 'dsh-agentdeck/client']) {
     assert.ok((await realpath(installedRequire.resolve(name))).startsWith(own), `Unexpected bundle entry ${name}`);

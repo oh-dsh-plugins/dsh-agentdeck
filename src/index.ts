@@ -3,7 +3,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { HostConnectionService, type HostConnectionRpc } from '@deepseek-ai/dsh-client-connection';
 import { loadBuiltinAgents } from './core/index.js';
 import { AgentDeckStore, WriteOutcomeUnknownError } from './host/store.js';
-import { AgentDeckController, ChangeImpactError } from './host/controller.js';
+import { AgentDeckController, ChangeImpactError, type AgentDeckConfig } from './host/controller.js';
 import { ResultRevisionError } from './host/results.js';
 import { SuggestionError } from './host/suggestions.js';
 import { hostCompatibility, WorkspaceCompatibilityError } from './host/compatibility.js';
@@ -13,14 +13,17 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 
 export const name = 'agentdeck';
 export const inject = ['tools', 'subagents', 'agents', 'agentPresets', 'llm', 'sessionQuery', 'storageDomain', 'workingDirectory', 'systemPrompt'];
-export const Config = z.object({ customAgentDirs: z.array(z.string()).default([]), projectConfigDirectory: z.string().default('.dsh/agentdeck'), allowNativeFallback: z.boolean().default(true) });
+export const Config = z.object({
+  customAgentDirs: z.array(z.string()).default([]), projectConfigDirectory: z.string().default('.dsh/agentdeck'), allowNativeFallback: z.boolean().default(true),
+  childContinuation: z.object({ enabled: z.boolean().default(true), maxContinuations: z.natural().max(Number.MAX_SAFE_INTEGER).default(1) }).default({ enabled: true, maxContinuations: 1 }),
+});
 
 const output = {
   schema: { type: 'object' as const, additionalProperties: true as const },
   render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }],
 };
 
-export async function apply(context: HostContext, config: { customAgentDirs: string[]; projectConfigDirectory: string; allowNativeFallback: boolean }): Promise<void> {
+export async function apply(context: HostContext, config: AgentDeckConfig): Promise<void> {
   const ctx = context;
   const compatibility = hostCompatibility();
   const store = await AgentDeckStore.open(ctx);
@@ -47,7 +50,7 @@ export async function apply(context: HostContext, config: { customAgentDirs: str
           const catalog = await controller.catalog(actor, exec.signal, args.cwd);
           result = { agents: catalog.agents.map((agent: any) => ({ id: agent.id, title: agent.title, description: agent.description, enabled: agent.enabled, available: agent.available, capabilitiesAvailable: agent.capabilitiesAvailable,
               authorization: { status: agent.authorization.status, ...(agent.authorization.code ? { code: agent.authorization.code, policy: agent.authorization.policy } : {}) },
-              ...(agent.configuredSelection ? { configuredSelection: { provider: agent.configuredSelection.provider, model: agent.configuredSelection.model } } : {}), missingCapabilities: agent.missingCapabilities, unverifiedCapabilities: agent.unverifiedCapabilities, capabilityCheck: agent.capabilityCheck, modelMode: agent.model.mode, revision: agent.revision })), diagnostics: catalog.diagnostics };
+              ...(agent.configuredSelection ? { configuredSelection: { provider: agent.configuredSelection.provider, model: agent.configuredSelection.model } } : {}), missingCapabilities: agent.missingCapabilities, unverifiedCapabilities: agent.unverifiedCapabilities, capabilityCheck: agent.capabilityCheck, modelMode: agent.model.mode, revision: agent.revision })), runtime: catalog.runtime, diagnostics: catalog.diagnostics };
           break;
         }
         case 'get': {

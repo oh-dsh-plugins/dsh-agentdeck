@@ -42,7 +42,7 @@ async function fixture() {
     resolveCallConfig: async config => ({ ...config, maxTokens: config.maxTokens ?? 4000 }),
   });
   const actor = { id: 'parent', options: { provider: 'p', model: 'm', maxTokens: 10_000 }, model: { current: () => ({ provider: 'p', model: 'm' }) }, session: { header: { cwd: directory }, requestHeader: () => undefined } };
-  const controller = new AgentDeckController(root, store);
+  const controller = new AgentDeckController(root, store, { childContinuation: { enabled: false } });
   return { root, store, controller, actor, directory, async close() {
     try { await controller.dispose(); await root.fiber.dispose(); }
     finally {

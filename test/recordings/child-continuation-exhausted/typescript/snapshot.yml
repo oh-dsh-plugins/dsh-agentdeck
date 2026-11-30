@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "scenario": "typescript",
+  "profile": "sdk",
+  "composition": "agentdeck-bound-recovery-exhausted",
+  "recording": "live",
+  "header": {
+    "class": "agentdeck-bound-recovery-exhausted",
+    "pin": true,
+    "childSystemPrompts": [
+      1
+    ],
+    "childToolSchemas": [
+      1
+    ]
+  }
+}

@@ -4,7 +4,7 @@ Bug reports, focused fixes and documentation improvements are welcome. Open an i
 
 ## Development
 
-Use Node.js >=24.9.0 and an installed DSH >=0.2.2-rc.1 CLI on a POSIX development environment:
+Use a POSIX development environment with an installed DSH CLI at one of these six exact versions: `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5` or `0.2.3-alpha.2`. DSH `0.2.3-alpha.1` is unsupported and is not a compatibility gate. The plugin requires Node.js `>=24.9.0`; DSH `0.2.3-alpha.2` requires `^24.22.3 || >=26.13.1`.
 
 ```sh
 npm ci --ignore-scripts
@@ -14,7 +14,9 @@ npm test
 npm run check:pack
 ```
 
-The host-link script uses the installed DSH dependency closure. Set AGENTDECK_DSH_ROOT to that package directory when automatic CLI discovery is unavailable. The script changes only this checkout's node_modules and refuses to replace a different existing dependency.
+The host-link script reuses one installed DSH dependency closure (the host and its resolved packages). Set `AGENTDECK_DSH_ROOT` to the exact intended host's `@deepseek-ai/dsh` package directory when automatic CLI discovery is unavailable or selects another installation; do not point it at a profile or the parent `node_modules` directory. The script changes only this checkout's `node_modules` and refuses to replace a different existing dependency. Its JSON output identifies `hostRoot`, the host `version` and `linked` packages; verify that it selected the intended host.
+
+After pulling changes that add native peer imports, rerun `npm run dev:link-host` before typechecking, testing or building. Do not install a second independent DSH SDK dependency closure to resolve missing imports. If linking reports a different existing dependency, inspect the conflicting checkout dependency and chosen host rather than replacing or upgrading packages in the active profile.
 
 Optional BrowserSkill fixtures need its public package, not a running browser:
 

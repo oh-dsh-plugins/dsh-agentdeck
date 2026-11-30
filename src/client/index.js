@@ -7,6 +7,22 @@ window.__ModuleLoader__.load({
     const NS = 'agentdeck';
     const dictionaries = /* AGENTDECK_LOCALES */ null;
     const modelTransfer = /* AGENTDECK_TRANSFER */ null;
+    function ChildModel({ useSession, useProjection, t }) {
+      const child = useSession(snapshot => snapshot.subagent != null);
+      const projected = useProjection('modelSelection');
+      // The committed request wins over a queued selection; no parent or role fallback.
+      const selection = projected?.lastUsed ?? projected?.next;
+      if (!child || !selection) return null;
+      const effort = selection.reasoningEffort ?? t('childModelProviderDefault');
+      const clipped = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+      return h('span', {
+        'data-agentdeck-child-model': '', title: `${selection.model} · ${effort}`,
+        style: { display: 'inline-flex', alignItems: 'center', gap: 4, height: 28, padding: '0 4px 0 8px',
+          maxWidth: 'min(360px, calc(100cqw - 64px))', minWidth: 0, overflow: 'hidden',
+          color: 'var(--dsw-alias-label-secondary)', fontSize: 13, lineHeight: '20px', fontWeight: 400 },
+      }, h('span', { style: clipped }, selection.model),
+      h('span', { style: { ...clipped, flexShrink: 1000, color: 'var(--dsw-alias-label-caption)' } }, effort));
+    }
     const definitionKeys = ['schemaVersion', 'id', 'title', 'description', 'instructions', 'capabilities', 'skills', 'scripts', 'inputs', 'deliverables', 'model', 'reasoning', 'enabled', 'extends'];
     function definitionOf(agent) {
       return Object.fromEntries(definitionKeys.filter(key => agent[key] !== undefined).map(key => [key, agent[key]]));
@@ -1193,6 +1209,22 @@ window.__ModuleLoader__.load({
           h('option', { value: '' }, empty), value && !sessions.some(item => item.id === value) && h('option', { value }, value),
           sessions.map(item => h('option', { key: item.id, value: item.id }, item.title || item.id))), h('p', { className: 'ad-help' }, help)));
     }
+    function ResultFacts({ result, t }) {
+      const report = result.report;
+      const policy = result.executionPolicy;
+      const translated = (prefix, value) => dictionaries.en[prefix + value] ? t(prefix + value) : value || t('unknown');
+      return h('section', { className: 'ad-section', 'aria-label': t('resultFacts') },
+        h(Stats, { rows: [
+          [t('nativeOutcome'), enumText(result.nativeOutcome, t)],
+          [t('reportFormat'), translated('report.format.', report?.format)],
+          [t('reportValidation'), report ? t(report.valid === true ? 'reportParsed' : 'reportUnparsed') : t('unknown')],
+          [t('reportReason'), translated('report.reason.', report?.reason)],
+          [t('policyVersion'), policy?.version ?? t('unknown')],
+        ] }),
+        h('p', { className: 'ad-help' }, t('reportSelfReportedHint')),
+        h('p', { className: 'ad-help' }, t(policy?.version === 1 ? 'policyLegacyHint' : policy?.version === 2 ? 'policyNativeHint' : 'policyUnknownHint')),
+        policy?.version === 1 && h(CodeDetail, { title: t('legacyLimits'), value: policy.limits }));
+    }
     function Runs({ state, controller, t, locale }) {
       const sessions = new Map((state.catalog?.sessions || []).map(item => [item.id, item]));
       for (const id of state.runParents) if (!sessions.has(id)) sessions.set(id, { id });
@@ -1216,6 +1248,7 @@ window.__ModuleLoader__.load({
             state.busy.result && h('p', { role: 'status' }, t('loading')),
             state.result && h(React.Fragment, null,
               h(Stats, { rows: [[t('businessStatus'), enumText(state.resultStale ? 'unverified' : state.result.status, t)], [t('nativeStatus'), enumText(run.nativeStatus, t)], [t('child'), state.result.childId], [t('parent'), run.parentId]] }),
+              h(ResultFacts, { result: state.result, t }),
               h('section', { className: 'ad-section' }, h('h4', null, t('summary')), h('pre', null, typeof state.result.summary === 'string' ? state.result.summary : JSON.stringify(state.result.summary, null, 2))),
               h(CodeDetail, { title: t('evidence'), value: state.result.evidence }), h(CodeDetail, { title: t('coverage'), value: state.result.coverage }), h(CodeDetail, { title: t('artifacts'), value: state.result.artifacts }), h(CodeDetail, { title: t('limitations'), value: state.result.limitations }), h(CodeDetail, { title: t('usage'), value: state.result.usage }),
               h(CodeDetail, { title: t('nativeStop'), value: state.result.nativeStopPage?.rawText ?? state.result.nativeStop }),
@@ -1428,6 +1461,7 @@ window.__ModuleLoader__.load({
           return () => { unsubscribe(); unregister?.(); };
         });
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', id: 'agentdeck' }, DeckIcon));
+        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'agentdeck-child-model', locale: NS }, ChildModel));
       }
     };
   }

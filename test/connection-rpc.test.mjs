@@ -42,7 +42,7 @@ async function fixture({ loadHost = true } = {}) {
     // exactly as the native API Gateway owns it in the running application.
     ctx.get('connection').rpc.intercept('/api', endpoint => endpoint === 'fixture.core', async () => ({ ok: true, value: { core: true } }));
     const mountHost = async () => {
-      hostFiber = ctx.plugin(AgentDeck, { customAgentDirs: [], projectConfigDirectory: '.dsh/agentdeck' });
+      hostFiber = ctx.plugin(AgentDeck, { customAgentDirs: [], projectConfigDirectory: '.dsh/agentdeck', childContinuation: { enabled: false } });
       await bounded(hostFiber, 'actual Host RPC registration');
       for (const runtime of ctx.registry.values()) for (const fiber of runtime.fibers) {
         if (fiber.parent.fiber.uid === hostFiber.uid) {

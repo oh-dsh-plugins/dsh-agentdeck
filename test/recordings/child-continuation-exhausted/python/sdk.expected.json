@@ -1,0 +1,28 @@
+{
+  "sdk": "python",
+  "initialResponse": "PARENT_INITIAL_IDLE",
+  "lifecycle": [
+    {
+      "method": "subagent.started",
+      "child": 1
+    },
+    {
+      "method": "subagent.finished",
+      "child": 1,
+      "stopReason": "error"
+    }
+  ],
+  "parentCalls": 3,
+  "childCalls": 2,
+  "parentVisibleFinals": 1,
+  "logical": {
+    "phase": "settled",
+    "episode": 0,
+    "continuations": 1,
+    "policy": {
+      "enabled": true,
+      "maxContinuations": 1
+    },
+    "finalKind": "error"
+  }
+}
