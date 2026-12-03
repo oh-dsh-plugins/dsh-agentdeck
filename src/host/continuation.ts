@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { record, type NativeEvent } from './contracts.js';
 
 export interface ChildContinuationPolicy { enabled: boolean; maxContinuations: number }
-export const defaultChildContinuation: Readonly<ChildContinuationPolicy> = Object.freeze({ enabled: true, maxContinuations: 1 });
+export const defaultChildContinuation: Readonly<ChildContinuationPolicy> = Object.freeze({ enabled: false, maxContinuations: 1 });
 
 /** Runtime recovery settings are independent of immutable role snapshots. */
 export function childContinuationPolicy(value?: Partial<ChildContinuationPolicy>): ChildContinuationPolicy {

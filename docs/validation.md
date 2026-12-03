@@ -4,11 +4,11 @@
 
 ## Compatibility verification
 
-The current package metadata selects six DSH versions for the CI compatibility matrix: `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.2`. A matrix target is not proof of native continuation support; use its recorded result. Future releases may narrow this list as DSH evolves. The published `0.2.3-alpha.1` is excluded because its clean-install CLI has an independent dependency-closure failure.
+The current development source targets exactly official DSH `0.2.3-alpha.3`, with Node `>=24.22.3` subject to DSH's own engine range. The six earlier runtime targets are retired. Historical results below retain their original scope and do not establish current compatibility. Stock Alpha.3 lacks the durable continuation contract: the preserved default refuses before child acceptance.
 
-To add or retire a matrix version, review its public contracts and update the package metadata and CI matrix together. Use a Node version supported by the selected hosts and make `pnpm` available to the native DSH plugin manager.
+Review public contracts before changing the exact manifest and CI target. Make `pnpm` available to the native plugin manager. Ordinary checks explicitly disable new-task continuation; they do not change its product default. See [migration eligibility and SQLite first-open requirements](migration.md).
 
-Build and pack once, then run the existing tests from physical fixture files against each isolated exact DSH dependency closure:
+Build and pack once, then run the tests against the isolated exact Alpha.3 dependency closure:
 
 ```sh
 npm run build
@@ -19,15 +19,15 @@ npm run test:compatibility
 
 The runner checks the installed archive integrity, native entry resolution paths and exact host versions, loads the public package entries, and enables BrowserSkill fixtures with a local runner. It clears NODE_PATH/NODE_OPTIONS. No live profile, browser, credentials or paid provider is needed. The same bytes are used by every host cell. Tests exercise native authorization denial, caller identity, cancellation, completion, Team coexistence, normalized model metadata, unknown shapes and the existing Client contracts.
 
-The runner installs the exact archive with the native DSH plugin manager and cold boots a disposable profile for each selected host. It retains the existing restart, workspace and upgrade checks for compatibility investigation. Logs and temporary fixtures stay under `.agentdeck-dev/compatibility`; remove that task-owned directory after collecting results. `--root`, `--versions` and `--archive` support targeted reproduction. The compatibility matrix is separate from npm publication, and a local pass is not a remote workflow result.
+The runner installs the exact archive with the native DSH plugin manager, cold boots a disposable profile, loads the public index/role/migration entries, and runs every fixture with BrowserSkill. Logs and fresh cells remain under the chosen task-owned `--root`; the default is `.agentdeck-dev/compatibility`. `--versions` accepts only Alpha.3. `--archive` selects the candidate bytes. Adapted-host inputs are rejected. A local pass is not a remote workflow or real GUI result.
 
-The runner records each host as `passed` or `unsupported` in `results.json`. Only an explicit `AGENTDECK_CONTINUATION_DEPENDENCY` capability report can mark an unmodified host `unsupported`; module-loading errors, malformed reports, failed regressions and other command failures still fail CI. Unsupported hosts continue through the ordinary regression and upgrade checks, with continuation availability recorded separately. Explicit native-adapted checks still require the continuation contract. `fullDeclaredHostSet` means every declared matrix target was checked; `fullySupported` is true only when all declared targets passed. A matrix containing only unsupported hosts can finish successfully, but it does not establish a usable default continuation host. CI preserves the result file and logs as `dsh-compatibility-results`.
+`fullySupported` requires proof of same-child native request retry before final notification and a successful parent Programmatic Tool Calling (PTC) program that starts a native leaf and receives one completion notice. Missing behavioral evidence yields `unverified`. The `legacyContinuationContract` report describes prerequisites for explicitly enabled legacy recovery. Module errors, malformed reports, failed tests and any skips or cancellations fail the gate. Release runs with `--require-full-support` and requires `fullySupported: true`. CI preserves results and logs as `dsh-compatibility-results`.
 
 ## Recorded baseline
 
 AgentDeck 0.2.4 was exercised with DSH 0.2.2-rc.3, Node.js 24, and BrowserSkill 0.5.0 for the optional browser path. The full local suite passed **173 tests, zero failures and zero skips**. TypeScript checking and package resource validation also passed. This records observed validation, not a promise of compatibility with other DSH releases or model gateways.
 
-CI runs the source checks and the same-archive DSH matrix with isolated BrowserSkill fixtures. The Release workflow publishes the tested npm archive after the core checks and package-content checks. Matrix evidence remains separate from the npm installation contract.
+Current CI runs source checks and the exact Alpha.3 same-archive gate with isolated BrowserSkill fixtures. Release requires both native behavior checks on that same archive.
 
 ## Historical source verification — 0.2.7 progressive batch setup
 
@@ -47,9 +47,9 @@ The Client panel tests render its real function through a small host-React eleme
 - Client request planning, cancellation/deadlines, stale-reply fencing, draft preservation, provider/model options and revision-matched readiness display.
 - BrowserSkill readiness/configured CLI path, exact child session receipts, normal/cancel/disposal cleanup, including cancellation after successful tool-body execution.
 
-Native harnesses use a deterministic local model adapter. They do not send paid provider requests or establish model-answer quality.
+Native harnesses use a deterministic local model adapter. They do not send paid provider requests or establish model-answer quality. PTC pipeline tests verify private lookup with the real parent actor. The additional full-program fixture reports a diagnostic and verifies no child acceptance if the OS returns `sandbox-unavailable`; that branch does not prove a successful PTC program run. Inspect its log before claiming full PTC execution acceptance.
 
-## Local native prerequisite and archive validation
+## Historical local native prerequisite and archive validation
 
 The continuation implementation uses native cooperation when the host exposes the required public contract. The optional preparation scripts support compatibility investigation in task-owned native source checkouts. Native-adapted results remain distinct from unmodified-host results and do not change the normal npm installation path.
 

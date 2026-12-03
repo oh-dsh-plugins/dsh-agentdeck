@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ToolCallId } from '@deepseek-ai/dsh-llm';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import type { HostContext, RuntimeAgent } from './types.js';
 
 export interface BrowserSupport {
@@ -167,23 +168,17 @@ export function browserInvocationDenial(name: string, args: unknown, capabilitie
 /** Invoke the native skill pipeline before tool discovery/restriction; never starts a browser. */
 export async function activateBrowserSkill(ctx: HostContext, agent: RuntimeAgent, signal: AbortSignal): Promise<{ activated: boolean; reason: string }> {
   signal.throwIfAborted();
-  const modelSelection = agent.model.current();
-  if (!modelSelection || typeof ctx.tools?.resolve !== 'function' || typeof ctx.tools?.execute !== 'function') throw new Error('BrowserSkill activation is unsupported: native tool resolution/execution is unavailable.');
-  const before = await ctx.tools.resolve({ agent, modelSelection, signal });
-  try {
-    if (!ctx.tools.schemas(agent, before).some((tool: { name: string }) => tool.name === 'skill')) throw new Error('BrowserSkill activation is unsupported: the native skill tool is not admitted before permission freeze.');
-    const batch = await ctx.tools.execute({ agent, signal, toolSet: before, calls: [{ type: 'tool-call', id: ToolCallId(`agentdeck-browser-skill-${randomUUID()}`), name: 'skill', arguments: JSON.stringify({ name: 'browser-skill' }) }] });
-    signal.throwIfAborted();
-    const result = batch.results[0]?.result;
-    const skill = result?.value;
-    if (result?.isError || !object(skill) || skill.name !== 'browser-skill' || !text(skill.content)) throw new Error('BrowserSkill activation failed through the native skill pipeline; no supported skill body was returned.');
-    const base = skill.resourceBase;
-    if (!object(base) || !((base.kind === 'directory' && text(base.path)) || (base.kind === 'url' && text(base.url)))) throw new Error('BrowserSkill activation is unsupported: the skill has no readable reference resource base.');
-  } finally { before.dispose(); }
-  const after = await ctx.tools.resolve({ agent, modelSelection, signal });
-  try {
-    const admitted = new Set(ctx.tools.schemas(agent, after).map((tool: { name: string }) => tool.name));
-    if (![...bskInteract].every(name => admitted.has(name))) throw new Error('BrowserSkill activation is unsupported: the six native BrowserSkill tools were not admitted after skill invocation.');
-  } finally { after.dispose(); }
+  if (!agent.model.current() || typeof ctx.tools?.getAll !== 'function' || typeof ctx.tools?.execute !== 'function') throw new Error('BrowserSkill activation is unsupported: native tool discovery/execution is unavailable.');
+  const before = ToolStep.capture(ctx.tools, agent);
+  if (!before.declarations.some(tool => tool.name === 'skill')) throw new Error('BrowserSkill activation is unsupported: the native skill tool is not admitted before permission freeze.');
+  const batch = await ctx.tools.execute({ agent, signal, toolStep: before, calls: [{ type: 'tool-call', id: ToolCallId(`agentdeck-browser-skill-${randomUUID()}`), name: 'skill', arguments: JSON.stringify({ name: 'browser-skill' }) }] });
+  signal.throwIfAborted();
+  const result = batch.results[0]?.result;
+  const skill = result?.value;
+  if (result?.isError || !object(skill) || skill.name !== 'browser-skill' || !text(skill.content)) throw new Error('BrowserSkill activation failed through the native skill pipeline; no supported skill body was returned.');
+  const base = skill.resourceBase;
+  if (!object(base) || !((base.kind === 'directory' && text(base.path)) || (base.kind === 'url' && text(base.url)))) throw new Error('BrowserSkill activation is unsupported: the skill has no readable reference resource base.');
+  const admitted = new Set(ToolStep.capture(ctx.tools, agent).declarations.map(tool => tool.name));
+  if (![...bskInteract].every(name => admitted.has(name))) throw new Error('BrowserSkill activation is unsupported: the six native BrowserSkill tools were not admitted after skill invocation.');
   return { activated: true, reason: 'The native skill pipeline activated six BrowserSkill tools and returned readable skill references; CLI/extension readiness was not probed.' };
 }

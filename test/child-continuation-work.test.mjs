@@ -14,7 +14,7 @@ function events(calls = ['call-1'], isError = false) {
   return [...calls.flatMap(callId => [{ type: 'tool/call', data: { callId, name: 'write', arguments: { content: 'not used as proof' } } }, result(callId, isError)]), { type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } }].map((event, seq) => ({ ...event, seq }));
 }
 function fixture(options = {}) {
-  const current = enrollContinuation({ id: 'task', childId: 'child', parentId: 'parent', snapshotId: 'snapshot', createdAt: 1 });
+  const current = enrollContinuation({ id: 'task', childId: 'child', parentId: 'parent', snapshotId: 'snapshot', createdAt: 1, policy: { enabled: true } });
   const rows = new Map(); let writes = 0; let reconciles = 0;
   const store = {
     pendingContinuations: () => ['settled', 'cancelled'].includes(current.phase) ? [] : [current],

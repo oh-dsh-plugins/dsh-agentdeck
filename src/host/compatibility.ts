@@ -1,17 +1,15 @@
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
-import { isAbsolute, resolve } from 'node:path';
 import type { HostContext, RuntimeAgent } from './types.js';
 
-export const supportedHosts = {
-  '0.2.2-rc.1': 'session-policy',
-  '0.2.2-rc.2': 'session-policy',
-  '0.2.2-rc.3': 'session-policy',
-  '0.2.2-rc.4': 'session-policy',
-  '0.2.2-rc.5': 'session-policy',
-  '0.2.3-alpha.2': 'live-policy',
-} as const;
+export const supportedHosts = { '0.2.3-alpha.3': 'live-policy' } as const;
+export type HostFamily = 'session-policy' | 'live-policy';
 
-export type HostFamily = (typeof supportedHosts)[keyof typeof supportedHosts];
+/** Interpret saved receipts without admitting these releases as current runtimes. */
+export function historicalHostFamily(version: string): HostFamily | undefined {
+  if (/^0\.2\.2-rc\.[1-5]$/.test(version)) return 'session-policy';
+  if (version === '0.2.3-alpha.2' || version === '0.2.3-alpha.3') return 'live-policy';
+  return undefined;
+}
 
 export function hostCompatibility(version = getDshRuntimeVersion()): { version: string; family: HostFamily } {
   if (!Object.hasOwn(supportedHosts, version)) {
@@ -30,12 +28,6 @@ export async function delegationWorkspace(ctx: HostContext, family: HostFamily, 
   requested: string | undefined, signal: AbortSignal): Promise<{ cwd: string; nativeCwd?: string; expectedWorkspace?: string }> {
   const directories = ctx.get('workingDirectory');
   if (!directories) throw new Error('AgentDeck requires the native workingDirectory service.');
-  if (family === 'session-policy') {
-    const cwd = requested !== undefined && isAbsolute(requested)
-      ? resolve(requested)
-      : resolve(await directories.ensure(parent, signal), requested ?? '.');
-    return { cwd, nativeCwd: cwd };
-  }
   const inherited = await directories.ensure(parent, signal);
   const cwd = await canonicalWorkspace(ctx, inherited, inherited, signal);
   if (requested !== undefined) await requireInheritedWorkspace(ctx, inherited, requested, signal, cwd);

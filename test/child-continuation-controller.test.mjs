@@ -41,7 +41,7 @@ async function fixture(role = 'reader', workContract = true) {
   });
   root.provide('agentPresets', { register: async () => async () => {}, resolve: async id => ({ id }) });
   root.provide('workingDirectory', { get: () => directory, async ensure(_agent, signal) { signal.throwIfAborted(); return directory; } });
-  root.provide('tools', { definitions: () => [] });
+  root.provide('tools', { getAll: () => [] });
   root.provide('tokenMeter', {}); // Preset registration is a port; no compaction executes here.
   const events = [
     { seq: 0, type: 'turn/start', data: { turn: 1 } },
@@ -69,7 +69,7 @@ async function fixture(role = 'reader', workContract = true) {
     inheritance: () => ({ provider: 'p', model: 'm' }), policy: async () => [{ provider: 'p', model: 'm' }],
     resolve: async value => ({ ...value }), info: async (provider, model) => ({ provider, id: model, name: model, label: model, authorized: true, metadataResolved: true, efforts: [], inputModalities: ['text'] }),
   };
-  const controller = new AgentDeckController(root, store, {}, { tasks, sessions, models }, { version: '0.2.2-rc.3', family: 'session-policy' });
+  const controller = new AgentDeckController(root, store, { childContinuation: { enabled: true } }, { tasks, sessions, models }, { version: '0.2.3-alpha.3', family: 'live-policy' });
   const exec = { agent: actor, callId: 'original-call', token: {}, signal: new AbortController().signal };
   const start = () => controller.start({ role, prompt: 'Inspect the same authorized task.' }, exec);
   const request = () => ({ binding: state.calls[0].binding, parent: actor, child: { id: state.calls[0].binding.childId, session: { snapshotEvents: () => events } },
@@ -127,7 +127,7 @@ test('mounted owner replenishes once for durable native artifact work, never for
   } finally { await f.close(); }
 });
 
-test('missing authoritative work events refuse default startup before enrollment or native dispatch', async () => {
+test('missing authoritative work events refuse explicit legacy recovery before enrollment or native dispatch', async () => {
   const f = await fixture('implementer', false);
   try {
     await assert.rejects(f.start(), error => error.code === 'AGENTDECK_CONTINUATION_DEPENDENCY' && /completed-work/.test(error.message));
@@ -135,9 +135,10 @@ test('missing authoritative work events refuse default startup before enrollment
   } finally { await f.close(); }
 });
 
-test('public configuration defaults to finite enabled recovery and rejects invalid budgets', () => {
-  assert.deepEqual(Config({}).childContinuation, { enabled: true, maxContinuations: 1 });
-  assert.equal(Config({ childContinuation: { maxContinuations: 0 } }).childContinuation.maxContinuations, 0);
+test('public configuration leaves legacy recovery off unless explicitly enabled and rejects invalid budgets', () => {
+  assert.deepEqual(Config({}).childContinuation, { enabled: false, maxContinuations: 1 });
+  assert.deepEqual(Config({ childContinuation: { maxContinuations: 0 } }).childContinuation, { enabled: false, maxContinuations: 0 });
+  assert.deepEqual(Config({ childContinuation: { enabled: true } }).childContinuation, { enabled: true, maxContinuations: 1 });
   for (const value of [-1, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => Config({ childContinuation: { maxContinuations: value } }));
 });
 

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
+import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt';
@@ -56,7 +57,15 @@ async function fixture(definition) {
     const result = await h.ctx.tools.execute({ calls: [{ type: 'tool-call', id: `role-call-${++serial}`, name, arguments: JSON.stringify(args) }], agent: handle.agent, signal });
     return result.results[0].result;
   };
-  return { h, start, call, get agent() { return handle?.agent; }, get fiber() { return fiber; }, get bodies() { return bodies; },
+  const resume = async () => {
+    const id = handle.agent.id;
+    await handle.dispose();
+    handle = await h.ctx.agents.resume({ resumeSessionId: id, agentOptions: ROUTE,
+      setup: async agentCtx => { fiber = agentCtx.plugin(Role, { snapshot: { ...definition, expectedWorkspace: h.storageRoot } }); await fiber; },
+    });
+    return handle.agent;
+  };
+  return { h, start, resume, call, get agent() { return handle?.agent; }, get fiber() { return fiber; }, get bodies() { return bodies; },
     async close() { try { await handle?.dispose(); } finally { await h.close(); } } };
 }
 const text = result => result.content.map(block => block.type === 'text' ? block.text : '').join('\n');
@@ -144,6 +153,77 @@ test('oversized instructions and irreparable pending material fail before model 
     await bounded(agent.whenIdle(), 'role rejected oversized pending material');
     assert.equal(f.h.adapter.requests.length, 0);
     assert.ok(f.h.events.some(({ session, event }) => session === agent.session && event.type === 'turn/end' && event.data.reason.kind === 'error' && /total ceiling/.test(event.data.reason.error.message)));
+  } finally { await f.close(); }
+});
+
+test('historical ceiling admits below/at and refuses above the native meter result', async t => {
+  for (const delta of [-1, 0, 1]) await t.test(`ceiling ${delta < 0 ? '-' : '+'} ${Math.abs(delta)}`, async () => {
+    const definition = await snapshot(); const f = await fixture(definition);
+    try {
+      const agent = await f.start();
+      const meter = f.h.ctx.get('tokenMeter'); const measure = meter.measure.bind(meter);
+      let checked = 0;
+      // Deterministic public meter boundary; prompt admission and provider execution remain native.
+      meter.measure = (session, header) => {
+        const result = measure(session, header);
+        assert.equal(session.id, agent.id); assert.ok(header); checked++;
+        return { ...result, totalTokens: definition.budget.elasticTokens + delta };
+      };
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the authorized evidence.' }], source: { kind: 'user' } }));
+      await bounded(agent.whenIdle(), 'historical ceiling boundary');
+      assert.ok(checked > 0);
+      assert.equal(f.h.adapter.requests.filter(request => request.sessionId === agent.id && !request.purpose).length, delta > 0 ? 0 : 1);
+    } finally { await f.close(); }
+  });
+});
+
+test('historical budget counts appended prompt updates and admits again after actual surface replacement', async () => {
+  const f = await fixture(await snapshot());
+  try {
+    const agent = await f.start();
+    let prompt = 'a'.repeat(32_000);
+    agent.ctx.systemPrompt.section({ name: 'fixture-changing-instructions', order: agent.ctx.systemPrompt.getSectionOrder('TOOL_SUBAGENT'), text: () => prompt });
+    const ask = async () => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue within the saved budget.' }], source: { kind: 'user' } }));
+      await bounded(agent.whenIdle(), 'historical prompt admission');
+    };
+    await ask();
+    assert.equal(f.h.adapter.requests.filter(request => request.sessionId === agent.id).length, 1);
+    prompt = 'b'.repeat(48_000);
+    await ask();
+    assert.equal(f.h.adapter.requests.filter(request => request.sessionId === agent.id).length, 1, 'retained old prompt plus new delta must refuse before provider dispatch');
+    assert.ok(f.h.events.some(({ session, event }) => session === agent.session && event.type === 'turn/end' && /total ceiling/.test(event.data.reason.error?.message ?? '')));
+    await f.h.ctx.plugin(BasicCompaction);
+    const compacted = await f.h.ctx.get('compaction').compactNow(agent, new AbortController().signal);
+    assert.ok(compacted, 'native compaction must actually remove retained history');
+    prompt = 'Short current instructions.';
+    const before = f.h.adapter.requests.filter(request => request.sessionId === agent.id && !request.purpose).length;
+    await ask();
+    assert.equal(f.h.adapter.requests.filter(request => request.sessionId === agent.id && !request.purpose).length, before + 1);
+  } finally { await f.close(); }
+});
+
+test('cold resume keeps the saved policy-one ceiling and counts retained system history', async () => {
+  const definition = await snapshot(); const original = structuredClone(definition);
+  const f = await fixture(definition);
+  try {
+    let agent = await f.start();
+    let prompt = 'a'.repeat(32_000);
+    const register = () => agent.ctx.systemPrompt.section({ name: 'fixture-cold-instructions', order: agent.ctx.systemPrompt.getSectionOrder('TOOL_SUBAGENT'), text: () => prompt });
+    register();
+    const ask = async () => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue.' }], source: { kind: 'user' } }));
+      await bounded(agent.whenIdle(), 'cold resumed budget admission');
+    };
+    await ask();
+    prompt = 'b'.repeat(48_000);
+    await ask();
+    assert.equal(f.h.adapter.requests.length, 1);
+    agent = await f.resume(); register();
+    await ask();
+    assert.equal(f.h.adapter.requests.length, 1);
+    assert.deepEqual(definition, original);
+    assert.ok(f.h.events.some(({ session, event }) => session === agent.session && event.type === 'turn/end' && /total ceiling/.test(event.data.reason.error?.message ?? '')));
   } finally { await f.close(); }
 });
 

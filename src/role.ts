@@ -1,8 +1,8 @@
 import { dirname, join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import Schema from '@deepseek-ai/schemastery';
-import { createSystemMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm';
-import { renderPrompt, type PromptPresentation } from '@deepseek-ai/dsh-system-prompt';
+import { createSystemMessage, isAgentLoopRequest, ReasoningEffortId } from '@deepseek-ai/dsh-llm';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import { scopeParentOf } from '@deepseek-ai/dsh-scope';
 import { toolAllowed } from './host/capabilities.js';
 import { registerRoleTools } from './host/role-tools.js';
@@ -115,29 +115,24 @@ export function bindRoleAgent(context: HostContext, agent: RuntimeAgent, input: 
     if (maximum !== undefined && fixed > maximum) throw new Error(`AgentDeck fixed instructions need approximately ${fixed} input tokens, exceeding the total ceiling ${maximum}; reduce instructions or select a larger budget before starting.`);
     const modelSelection = agent.model.current();
     if (!modelSelection) throw new Error('AgentDeck could not resolve its pinned model for tool discovery.');
-    let discovery = await ctx.tools.resolve({ agent, modelSelection, signal });
-    let allowed: string[];
-    let browserSupport: BrowserSupport;
-    try {
-      let names: string[] = ctx.tools.schemas(agent, discovery).map((tool: any) => tool.name);
-      browserSupport = inspectBrowserSupport(names, snapshot.role.capabilities);
-      if (snapshot.role.capabilities.some(value => value.startsWith('browser-')) && browserSupport.state !== 'ready') {
-        let reason: string;
-        try { reason = (await activateBrowserSkill(ctx, agent, signal)).reason; }
-        catch (error) { signal.throwIfAborted(); reason = error instanceof Error ? error.message : String(error); }
-        const renewed = await ctx.tools.resolve({ agent, modelSelection, signal });
-        discovery.dispose();
-        discovery = renewed;
-        names = ctx.tools.schemas(agent, discovery).map((tool: any) => tool.name);
-        const evidence = names.includes('bsk_session') ? await browserReadiness(ctx, signal) : { state: 'unverified' as const, reason };
-        browserSupport = inspectBrowserSupport(names, snapshot.role.capabilities, { bsk: evidence });
-        if (browserSupport.state !== 'ready') throw new Error(`AgentDeck browser backend is ${browserSupport.state}: ${browserSupport.reason} No live browser session was started; configure a supported backend before retrying.`);
-      }
-      const admitted = new Set(names);
-      allowed = context.tools.definitions(scopeParentOf(agent)).map((tool: any) => tool.name).filter((name: string) => admitted.has(name) && toolAllowed(name, snapshot.role.capabilities, browserSupport));
+    let names = ToolStep.capture(ctx.tools, agent).declarations.map(tool => tool.name);
+    let browserSupport = inspectBrowserSupport(names, snapshot.role.capabilities);
+    if (snapshot.role.capabilities.some(value => value.startsWith('browser-')) && browserSupport.state !== 'ready') {
+      let reason: string;
+      try { reason = (await activateBrowserSkill(ctx, agent, signal)).reason; }
+      catch (error) { signal.throwIfAborted(); reason = error instanceof Error ? error.message : String(error); }
+      names = ToolStep.capture(ctx.tools, agent).declarations.map(tool => tool.name);
+      const evidence = names.includes('bsk_session') ? await browserReadiness(ctx, signal) : { state: 'unverified' as const, reason };
+      browserSupport = inspectBrowserSupport(names, snapshot.role.capabilities, { bsk: evidence });
+      if (browserSupport.state !== 'ready') throw new Error(`AgentDeck browser backend is ${browserSupport.state}: ${browserSupport.reason} No live browser session was started; configure a supported backend before retrying.`);
     }
-    finally { discovery.dispose(); }
-    let observed: { presentation: PromptPresentation; toolSet?: any } | undefined;
+    const admitted = new Set(names);
+    const inherited = context.tools.getAll(scopeParentOf(agent)).map(tool => tool.name);
+    // This preset owns these registrations. Native route readiness can expose them
+    // after agent/created listeners finish; querying the preset scope hides them.
+    const webNames = snapshot.webTools ? ['web_search', 'web_fetch'] : [];
+    const allowed = [...new Set([...inherited.filter(name => admitted.has(name)), ...webNames])]
+      .filter(name => toolAllowed(name, snapshot.role.capabilities, browserSupport));
     const browsers = browserSupport.backend === 'bsk' ? new OwnedBrowserSessions(ctx, agent) : undefined;
     await ensureWorkspace(signal);
     return ctx.effect(function* () {
@@ -162,23 +157,16 @@ export function bindRoleAgent(context: HostContext, agent: RuntimeAgent, input: 
       yield ctx.systemPrompt.section({ name: 'agentdeck:role-catalog', order: 80, interpolate: false, text: roleCatalog });
       if (instructions) yield ctx.systemPrompt.section({ name: 'agentdeck:workspace-instructions', order: 90, interpolate: false, text: instructions });
       if (legacy) {
-      yield ctx.on('system-prompt/assemble', async (_assembly: any, assembleContext: any, next: any) => {
-        const presentation = await next(); observed = { presentation, toolSet: assembleContext.toolSet }; return presentation;
-      });
-      yield ctx.on('agent/pre-step', async (payload: any, next: any) => {
-        const decision = await next();
-        if (decision.kind !== 'enter') return decision;
-        payload.signal.throwIfAborted();
-        if (!observed) throw new Error('AgentDeck did not observe the native prompt assembly; context admission cannot be checked.');
-        const tools = ctx.tools.schemas(agent, observed.toolSet);
-        const header = { config: { ...payload.modelSelection, ...(snapshot.model.maxTokens === undefined ? {} : { maxTokens: snapshot.model.maxTokens }) }, tools };
-        const measurement = meter.measure(agent.session, header);
-        const previousSystem = agent.session.deriveMessages().filter((message: any) => message.role === 'system').reduce((sum: number, message: any) => sum + meter.estimateMessage(message), 0);
-        const promptTokens = meter.estimateMessage(createSystemMessage(renderPrompt(observed.presentation as any)));
-        const pending = decision.messages.reduce((sum: number, message: any) => sum + meter.estimateMessage(message), 0);
-        const projected = Math.max(0, measurement.totalTokens - previousSystem) + promptTokens + pending;
-        if (projected > maximum!) throw new Error(`AgentDeck retained input is approximately ${projected} tokens after native recovery, above the total ceiling ${maximum}. Narrow the pending material or increase the role budget; no additional model request was sent.`);
-        return decision;
+      // Check after native prompt updates and inbox admission, at the frozen request boundary.
+      // The native meter retains prior system additions unless native recovery removed them.
+      yield ctx.on('llm/stream', async function* (options: any, next: any) {
+        if (isAgentLoopRequest(options) && options.sessionId === agent.id) {
+          const header = agent.session.requestHeader();
+          if (!header) throw new Error('AgentDeck did not observe the native request header; context admission cannot be checked.');
+          const measurement = meter.measure(agent.session, header);
+          if (measurement.totalTokens > maximum!) throw new Error(`AgentDeck retained input is approximately ${measurement.totalTokens} tokens after native recovery, above the total ceiling ${maximum}. Narrow the pending material or increase the role budget; no additional model request was sent.`);
+        }
+        yield* next();
       });
       }
       if (browsers) {

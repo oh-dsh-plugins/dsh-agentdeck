@@ -6,7 +6,7 @@ import * as Domains from '@deepseek-ai/dsh-storage-domain';
 import { AgentDeckStore, WriteOutcomeUnknownError } from '../lib/host/store.js';
 import { enrollContinuation, decideContinuation, acknowledgeContinuation, acknowledgeFinal } from '../lib/host/continuation.js';
 
-const initial = (id = 'task-1') => enrollContinuation({ id, childId: `${id}-child`, parentId: 'parent-1', snapshotId: 'snapshot-1', createdAt: 100 });
+const initial = (id = 'task-1') => enrollContinuation({ id, childId: `${id}-child`, parentId: 'parent-1', snapshotId: 'snapshot-1', createdAt: 100, policy: { enabled: true } });
 const failure = { cut: 2, terminalSeq: 1, progressSeq: -1, unknownEffects: false, terminal: { kind: 'error', error: { code: 'SERVER' } } };
 const reserved = (value) => decideContinuation(value, failure, 200).value;
 const receipt = messageId => ({ messageId, state: 'pending', digest: 'a'.repeat(64), checkedCut: 10, admittedAt: 9 });

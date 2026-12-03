@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { FiberState } from '@deepseek-ai/cordis';
 import { ToolCallId } from '@deepseek-ai/dsh-llm';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import type { HostContext, RuntimeAgent } from './types.js';
 import type { BrowserEvidence, BrowserInvocationScope } from './browser.js';
 
@@ -77,18 +78,16 @@ export class OwnedBrowserSessions {
     if (!this.sessions.size) return;
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(new Error('AgentDeck browser cleanup exceeded 10000 ms; native ownership is retained.')), 10_000);
-    let toolSet: any;
     try {
-      const modelSelection = this.agent.model.current();
-      if (!modelSelection) throw new Error('The browser child has no model selection for native cleanup.');
-      toolSet = await this.ctx.tools.resolve({ agent: this.agent, modelSelection, signal: timeout.signal });
+      if (!this.agent.model.current()) throw new Error('The browser child has no model selection for native cleanup.');
+      const toolStep = ToolStep.capture(this.ctx.tools, this.agent);
       for (const session of [...this.sessions]) {
-        const batch = await this.ctx.tools.execute({ agent: this.agent, signal: timeout.signal, toolSet,
+        const batch = await this.ctx.tools.execute({ agent: this.agent, signal: timeout.signal, toolStep,
           calls: [{ type: 'tool-call', id: ToolCallId(`agentdeck-browser-stop-${randomUUID()}`), name: 'bsk_session', arguments: JSON.stringify({ action: 'stop', session }) }] });
         const result = batch.results[0]?.result;
         if (!result || result.isError || typeof result.value !== 'object' || result.value === null || Array.isArray(result.value) || result.value.stopped !== session) throw new Error(`Could not confirm cleanup of AgentDeck browser session ${session}; its ownership is retained.`);
         this.sessions.delete(session);
       }
-    } finally { clearTimeout(timer); toolSet?.dispose(); }
+    } finally { clearTimeout(timer); }
   }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { activationSession, NativeSessionQueries } from '../lib/host/sessions.js';
-import { modelView, sessionRoutes, routeAuthorization } from '../lib/host/models.js';
+import { modelView, liveRoutes, routeAuthorization } from '../lib/host/models.js';
 import { readRunResult } from '../lib/host/results.js';
 import { hostCompatibility, supportedHosts } from '../lib/host/compatibility.js';
 import { readFile } from 'node:fs/promises';
@@ -25,7 +25,7 @@ const run = { id: 'run', parentId: 'parent', childId: 'child', revision: 'snapsh
 test('published ID and name receipts resolve once with the original Agent and signal', async () => {
   let calls = 0;
   const runtime = { async resolveName(caller, name, passedSignal) { calls++; assert.equal(caller, actor); assert.equal(name, 'reader'); assert.equal(passedSignal, signal); return 'child'; } };
-  assert.equal(await activationSession({ kind: 'activation', subagentId: 'child' }, actor, signal, runtime), 'child');
+  await assert.rejects(activationSession({ kind: 'activation', subagentId: 'child' }, actor, signal, runtime), /identity/);
   assert.equal(calls, 0);
   assert.equal(await activationSession({ kind: 'activation', name: 'reader' }, actor, signal, runtime), 'child');
   assert.equal(calls, 1);
@@ -41,8 +41,8 @@ test('root discovery preserves native ordinary forks in both published contracts
   const agents = { get: () => actor, list: () => [actor, fork, child], roots: () => [actor, fork] };
   const create = subagents => new NativeSessionQueries({ get: key => ({ agents, subagents })[key] });
   const old = create({ getProvider: () => ({}) });
-  assert.deepEqual(old.roots(), [actor, fork]);
-  assert.equal(old.diagnostics().rootDiscovery, 'registry');
+  assert.throws(() => old.roots(), /unavailable/);
+  assert.equal(old.diagnostics().rootDiscovery, 'unavailable');
   const modern = create({ rootOf: item => item === child ? actor : item, getProvider: () => ({}) });
   assert.deepEqual(modern.roots(), [actor, fork]);
   assert.equal(modern.diagnostics().rootDiscovery, 'tree');
@@ -68,21 +68,21 @@ test('startup repair requires unique catalog evidence and exact native parent/pr
   assert.equal(reads, 2); assert.equal(disposed, 5);
 });
 
-test('unknown native model policy is distinct from absence and cannot authorize inherited routes', async () => {
+test('unknown live model policy blocks explicit changes while native implicit inheritance remains valid', async () => {
   const route = { provider: 'p', model: 'm' };
-  let events = [], disposed = 0;
-  const ctx = { get: () => ({ async observeSession() { return { events, [Symbol.dispose]() { disposed++; } }; } }) };
-  assert.equal(await sessionRoutes(ctx, actor, signal), undefined);
+  let routes;
+  const ctx = { get: () => ({ allowedRoutes: () => routes }) };
+  assert.equal(await liveRoutes(ctx, actor, signal), undefined);
   assert.equal(routeAuthorization(route, route, undefined, true, false).status, 'authorized');
-  for (const data of [{}, { allowedModels: 'unknown' }, { allowedModels: [{ provider: 'p', model: 7 }] }]) {
-    events = [{ type: 'subagent/model-selection-policy', data }];
-    const policy = await sessionRoutes(ctx, actor, signal);
+  for (const value of [{}, 'unknown', [{ provider: 'p', model: 7 }]]) {
+    routes = value;
+    const policy = await liveRoutes(ctx, actor, signal);
     assert.equal(policy.kind, 'unknown');
-    const authorization = routeAuthorization(route, route, policy, true, false);
+    const authorization = routeAuthorization(route, route, policy, true, true);
     assert.equal(authorization.status, 'unknown'); assert.equal(authorization.code, 'AGENTDECK_MODEL_POLICY_UNKNOWN');
+    assert.equal(routeAuthorization(route, route, policy, true, false).status, 'authorized');
   }
-  assert.equal(disposed, 4);
-  assert.equal((await sessionRoutes({ get: () => undefined }, actor, signal)).kind, 'unknown');
+  assert.equal(await liveRoutes({ get: () => undefined }, actor, signal), undefined);
 });
 
 test('model DTOs normalize structured names and efforts while retaining native IDs and finite capacity', () => {
