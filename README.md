@@ -26,27 +26,21 @@ AgentDeck does not add a classifier model or a separate execution loop. Configur
 
 | Component | Supported baseline |
 | --- | --- |
-| AgentDeck | `0.3.3` |
-| DeepSeek Harness | Use a host that provides the native continuation contract. CI checks the declared compatibility matrix. |
-| Node.js | `>=24.9.0` for the plugin. DSH `0.2.3-alpha.2` requires `^24.22.3 || >=26.13.1`. |
+| AgentDeck | `0.3.4` |
+| DeepSeek Harness | The current source targets exact official `0.2.3-alpha.3`. |
+| Node.js | `>=24.22.3`, also subject to the target DSH engine range. |
 | Development environment | DSH CLI on `PATH`; the host-link helper uses a POSIX shell |
 | Optional capabilities | Existing web providers, native tools, or a supported browser integration |
 
-The six DSH versions listed in the package metadata are CI compatibility targets. Check the matrix results for `passed` or `unsupported`; the version list alone does not establish native continuation support. Future releases may narrow the list. A host without the required contract is rejected before child acceptance. See the [compatibility checks](docs/validation.md#compatibility-verification).
+The current source supports earlier Session formats for migration. See [compatibility checks](docs/validation.md#compatibility-verification) and the [migration guide](docs/migration.md).
 
 DSH supplies its own peer packages. Do not independently upgrade them inside an active profile or install a second independent DSH SDK dependency closure in this checkout to satisfy this plugin.
 
-### Native continuation requirement
+### Temporary provider failures
 
-Child continuation defaults to `childContinuation: { enabled: true, maxContinuations: 1 }`. The limit is a finite non-negative safe integer; zero or an explicit `enabled: false` opts new tasks out. This is plugin configuration, not a role-model setting. Enrolled tasks retain their captured policy and immutable role snapshot.
+DSH's built-in `llm-retry` retries eligible model requests within the same child Session according to the provider's retry policy. The parent receives the child's final outcome after completion or retry exhaustion.
 
-Default-enabled starts require the native pre-notification ownership APIs (`registerSettlementCoordinator`, `bindSettlementStart`, `reattachSettlement`, and `reconcileFinalDelivery`) and the completed text-mutation event contract (`textMutationEventsVersion: 1`). Missing support produces an explicit dependency refusal before child acceptance. The CI matrix records compatibility results for older hosts without making them permanent release requirements.
-
-The compatibility matrix runs in CI against the same npm archive used for package checks. Matrix results are evidence for the current support window and do not require users to install a second dependency closure or modify an active profile.
-
-A budget refill requires a durable native write/edit fact and a matching successful, persisted tool receipt from the same enrolled child. The current recognized work is a non-empty text artifact with a non-whitespace change and a known prior basis, within 1,048,576 UTF-16 code units per side. The additional work checkpoint retains content fingerprints, not raw text. Repeated normalized content, new call IDs, model claims, ordinary successful tools, reads, failed operations and unknown bases do not refill the budget; other work stays uncredited rather than being guessed.
-
-Creator initialization and plugin reload reattach only enrolled children with matching native identity and receipts. Owner shutdown persists cancellation, while manager replacement preserves pending reconciliation. Results expose logical continuation state separately from native completion. The CI suite covers recovery, restart, owner exit, uncertain receipts, final delivery and no-progress behavior. Pending recovery or final delivery is not a completion claim.
+The older AgentDeck `childContinuation` setting defaults to disabled for new tasks. Explicitly enabling it requires settlement and text-mutation APIs unavailable in official Alpha.3. Existing enrolled tasks retain their captured policy and immutable role snapshot. See the [migration guide](docs/migration.md#feature-boundary).
 
 ## Installation
 
@@ -55,21 +49,21 @@ For local acceptance before publication, install the archive from [Build from so
 Once this version is published, install it from npm:
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.3
+dsh plugin --profile web add dsh-agentdeck@0.3.4
 ```
 
 Use your actual profile name instead of `web`. Restart DSH when the manager requests it, then refresh the existing Harness page.
 
 ### Upgrading DSH
 
-When changing DSH versions, follow the host's upgrade guidance and verify the target host provides the native continuation contract before resuming existing tasks. Detailed compatibility and migration checks belong in the [developer validation guide](docs/validation.md).
+Follow the host's upgrade guidance and check existing tasks before resuming them. See the [migration guide](docs/migration.md).
 ### GitHub Release archive
 
-Download `dsh-agentdeck-0.3.3.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest). The `.tgz` asset is the compiled npm installation package; GitHub's automatic source archives do not include the runtime build.
+Download `dsh-agentdeck-0.3.4.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest). The `.tgz` asset is the compiled npm installation package. GitHub's automatic source archives exclude the runtime build.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.3.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.3.4.tgz
 ```
 
 ### Build from source
@@ -84,7 +78,7 @@ npm run dev:link-host
 npm run build
 mkdir -p artifacts
 npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.3.tgz
+dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.4.tgz
 ```
 
 Use your actual profile name instead of `web`. `dev:link-host` locates the installed DSH CLI and links its existing public peer packages into this checkout; it does not edit the host or active profile. Set `AGENTDECK_DSH_ROOT` to the exact intended host's `@deepseek-ai/dsh` package directory if CLI discovery is unavailable or selects another installation, not to a profile or the parent `node_modules` directory. Its JSON output reports `hostRoot`, the host `version` and `linked` packages; check that it identifies the intended installation.
@@ -237,7 +231,7 @@ npm test
 npm run check:pack
 ```
 
-The historical AgentDeck 0.2.4 full suite passed **173 tests** on its pinned DSH 0.2.2-rc.3 baseline (not a current 0.3.3 test count), including native delegation, denial, cancellation, cold continuation, Team coexistence, atomic configuration updates and browser ownership. BrowserSkill fixture tests are opt-in when that public package is available. A separate live independent-child probe verified its own window and cleanup with a deterministic local model response and zero paid model calls.
+The historical AgentDeck 0.2.4 full suite passed **173 tests** on its pinned DSH 0.2.2-rc.3 baseline, including native delegation, denial, cancellation, cold continuation, Team coexistence, atomic configuration updates and browser ownership. BrowserSkill fixture tests are opt-in when that public package is available. A separate live independent-child probe verified its own window and cleanup with a deterministic local model response and zero paid model calls.
 
 See [verification scope](docs/validation.md), [contributing](CONTRIBUTING.md), [core contract](docs/core-contract.md), [Client/Host contract](docs/ui-contract.md) and [changelog](CHANGELOG.md). Tests and UI checks do not establish model quality or token/cost/latency improvements against a strong native baseline.
 

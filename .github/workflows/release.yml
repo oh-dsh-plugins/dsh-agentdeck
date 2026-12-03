@@ -58,7 +58,7 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${pkg.version}\ndist-tag=${pkg.version.includes('-') ? 'next' : 'latest'}\nsource-commit=${git('rev-parse', 'HEAD')}\n`);
           NODE
       - name: Install DSH build baseline and native manager dependency
-        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.3 pnpm@11.25.0
+        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.3-alpha.3 pnpm@11.25.0
       - name: Install source dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Link public host packages
@@ -75,6 +75,8 @@ jobs:
         run: npm run check:pack
       - name: Pack the tested build
         run: mkdir -p artifacts && npm pack --ignore-scripts --pack-destination artifacts
+      - name: Require complete default functionality on the candidate archive
+        run: npm run test:compatibility -- --require-full-support
       - name: Preserve the tested npm archive
         uses: actions/upload-artifact@v7.0.2
         with:

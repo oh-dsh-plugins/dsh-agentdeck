@@ -1,6 +1,6 @@
 import { createScope } from '@deepseek-ai/dsh-scope';
 import * as nativeSubagent from '@deepseek-ai/dsh-tool-subagent';
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
+import { NativeToolRegistry, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { HostContext, RoleSnapshot, RuntimeAgent } from './types.js';
 import { record, type TaskCommands } from './contracts.js';
@@ -38,10 +38,10 @@ export function settlementStartService(value: unknown): SettlementStartService {
 
 /** Each fixed capability is private; source lookup never changes the real caller. */
 export class NativeDelegator implements TaskCommands {
-  private readonly entries = new Map<string, Promise<{ key: object; name: string; dispose(): Promise<void> }>>();
+  private readonly entries = new Map<string, Promise<{ key: object; name: string; registry: NativeToolRegistry; dispose(): Promise<void> }>>();
   private closed = false;
   constructor(private readonly ctx: HostContext) {}
-  private entry(presetId?: string, maxTokens?: number): Promise<{ key: object; name: string; dispose(): Promise<void> }> {
+  private entry(presetId?: string, maxTokens?: number): Promise<{ key: object; name: string; registry: NativeToolRegistry; dispose(): Promise<void> }> {
     const identity = `${presetId ?? 'native-inherited'}-${maxTokens ?? 'default'}`;
     let pending = this.entries.get(identity);
     if (pending) return pending;
@@ -49,6 +49,8 @@ export class NativeDelegator implements TaskCommands {
       if (this.closed) throw new Error('AgentDeck is unloading.');
       const key = {};
       const scope = createScope(this.ctx, key);
+      const registry = new NativeToolRegistry('AgentDeck private native startup');
+      scope.ctx.tools.setRoot(registry);
       const name = `agentdeck_native_${identity.replace(/[^a-z0-9]/g, '_')}`;
       try {
         await scope.ctx.plugin(nativeSubagent, {
@@ -56,7 +58,7 @@ export class NativeDelegator implements TaskCommands {
           ...(presetId ? { agentPreset: presetId } : {}),
           ...(maxTokens === undefined ? {} : { agentOptions: { maxTokens } }),
         });
-        return { key, name, dispose: () => scope.dispose() };
+        return { key, name, registry, dispose: () => scope.dispose() };
       } catch (error) { await scope.dispose(); throw error; }
     })();
     this.entries.set(identity, pending);
@@ -70,9 +72,9 @@ export class NativeDelegator implements TaskCommands {
     const { pipeline, prepared } = await (async () => {
       outer.signal.throwIfAborted();
       const entry = await this.entry(presetId, snapshot?.policyVersion === 1 ? snapshot.model.maxTokens : undefined);
-      if (!this.ctx.tools.executable(entry.name, entry.key)) throw new NativeDelegationFailure('Native spawn provider is unavailable; no child was started.', true, 'AGENTDECK_PROVIDER_UNAVAILABLE');
+      if (!entry.registry.get(entry.name, entry.key)) throw new NativeDelegationFailure('Native spawn provider is unavailable; no child was started.', true, 'AGENTDECK_PROVIDER_UNAVAILABLE');
       const pipeline = new ToolExecutionPipeline(this.ctx, {
-        get: name => name === entry.name && !this.closed ? this.ctx.tools.executable(entry.name, entry.key) : undefined,
+        get: name => name === entry.name && !this.closed ? entry.registry.get(entry.name, entry.key) : undefined,
       });
       const prepared = await pipeline.prepare({
         callId: `${outer.callId}:agentdeck-native` as any,

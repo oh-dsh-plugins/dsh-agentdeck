@@ -42,9 +42,9 @@ Startup stays starting/accepted/failed/uncertain. Only proven pre-dispatch failu
 
 Model views have stable provider/id/name/label fields, normalized efforts {id,label,name,description?}, optional positive finite capacities, and no authorization grant. The name alias retains the existing Client transport. Unknown or malformed native model policy is distinct from absent policy and blocks authorization until understood. Snapshots and portable files keep their own schema versions; host upgrades do not rewrite them. Native resources remain opaque references validated by their owner.
 
-## Child lifecycle continuation
+## Native request retry and legacy child lifecycle continuation
 
-`childContinuation` is Host configuration, not a role field. Its default is `{ enabled: true, maxContinuations: 1 }`; the budget is a finite non-negative safe integer, and zero or an explicit disable opts new tasks out. An enrolled task captures its policy alongside its fixed child, creator and snapshot identities. Existing immutable role snapshots and completed historical tasks are not migrated or enrolled by reads.
+The native DSH `llm-retry` plugin handles eligible provider failures in the same child request loop before final settlement. The legacy `childContinuation` Host setting defaults to `{ enabled: false, maxContinuations: 1 }`. Explicit enrollment requires `enabled: true` and a positive safe-integer budget. An enrolled task captures its policy alongside its fixed child, creator and snapshot identities. Existing immutable role snapshots and completed historical tasks are not migrated or enrolled by reads.
 
 Enabled startup requires the public native settlement-owner, prepared-token binding, same-child reattachment APIs and version-one completed text-mutation events. Missing prerequisites produce `AGENTDECK_CONTINUATION_DEPENDENCY` before native acceptance; they do not select a different child or silently disable recovery. A logical row commits before dispatch, and the adapter binds the exact nested prepared token. The controller claims a native call identity before any storage reopen or catalog await, so concurrent copies join one startup. Uncertain storage is reopened and reconciled, never blindly redelivered.
 

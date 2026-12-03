@@ -151,7 +151,7 @@ test('independent native child activates BrowserSkill before freeze with zero br
   try {
     const signal = new AbortController().signal;
     const child = await f.create(async (ctx, agent) => {
-      assert.deepEqual(ctx.tools.definitions(agent).map(tool => tool.name).filter(name => name.startsWith('bsk_')), []);
+      assert.deepEqual(ctx.tools.getAll(agent).map(tool => tool.name).filter(name => name.startsWith('bsk_')), []);
       const result = await activateBrowserSkill(ctx, agent, signal);
       assert.equal(result.activated, true);
       assert.match(result.reason, /readiness was not probed/);

@@ -44,8 +44,8 @@ test('readiness does not probe another binary when active plugin configuration i
 
 test('ownership accepts only successful exact-agent receipts and joins one cleanup', async () => {
   const agent = { model: { current: () => ROUTE } }, sibling = {};
-  let stops = 0, disposed = 0;
-  const ctx = { tools: { resolve: async () => ({ dispose() { disposed++; } }), execute: async request => {
+  let stops = 0;
+  const ctx = { tools: { getAll: () => [], execute: async request => {
     assert.equal(request.agent, agent); assert.equal(request.signal.aborted, false);
     const args = JSON.parse(request.calls[0].arguments); stops++;
     return { results: [{ result: { isError: false, value: { stopped: args.session } } }] };
@@ -57,7 +57,7 @@ test('ownership accepts only successful exact-agent receipts and joins one clean
   owner.observe({ agent, name: 'bsk_session', arguments: { action: 'start' } }, { isError: true });
   owner.observe({ agent, name: 'bsk_session', arguments: { action: 'start' } }, receipt);
   await Promise.all([owner.close(), owner.close()]);
-  assert.equal(stops, 1); assert.equal(disposed, 1); assert.deepEqual(owner.scope.sessionIds, []);
+  assert.equal(stops, 1); assert.deepEqual(owner.scope.sessionIds, []);
 });
 
 async function nativeBrowserFixture(t, { holdChild = false } = {}) {

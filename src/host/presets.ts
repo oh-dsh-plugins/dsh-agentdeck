@@ -30,7 +30,7 @@ export class SnapshotPresets {
           ]),
           ...(snapshot.webTools ? [{ id: 'agentdeck-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, search: true, fetchMaxOutputChars: 40_000, searchMaxResults: 6 } }] : []),
           ...(snapshot.role.capabilities.some(value => value.startsWith('browser-')) ? [{ id: 'agentdeck-browser-skill-loader', name: '@deepseek-ai/dsh-tool-skill' }] : []),
-          { id: 'agentdeck-native-executor', name: '@deepseek-ai/dsh-tool-executor-native' },
+          { id: 'agentdeck-native-registry', name: '@deepseek-ai/dsh-tool-registry-native' },
           // A parent's isolated preset is a sibling, so only Host-wide recovery can be reused.
           ...(basicCompaction ? [{ id: 'agentdeck-compaction', name: 'cordis:group', group: true, isolate: { compaction: true as const }, config: [
             { id: 'agentdeck-compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: legacy ? {

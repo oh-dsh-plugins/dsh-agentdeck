@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
-import { hostCompatibility, WorkspaceCompatibilityError } from './compatibility.js';
+import { historicalHostFamily, hostCompatibility, WorkspaceCompatibilityError } from './compatibility.js';
 import type { AgentDeckStore } from './store.js';
 import type { HostContext, RoleSnapshot, RunRecord, RuntimeAgent, WorkspaceCut } from './types.js';
 
@@ -12,7 +12,7 @@ function unavailable(detail: string): never {
   throw new WorkspaceCompatibilityError('AGENTDECK_WORKSPACE_UNVERIFIED', detail);
 }
 
-function directoryHistory(events: readonly { type: string; seq: number; data: unknown }[]): string {
+export function directoryHistory(events: readonly { type: string; seq: number; data: unknown }[]): string {
   const transitions = events.filter(event => event.type === 'working-directory/change');
   return createHash('sha256').update(JSON.stringify(transitions.map(event => [event.seq, event.data]))).digest('hex');
 }
@@ -68,7 +68,7 @@ export async function migratedWorkspace(ctx: HostContext, run: RunRecord | undef
   childId: string, signal: AbortSignal): Promise<string> {
   const cut = run?.workspaceCut;
   if (!cut || !run || cut.childId !== childId || cut.parentId !== run.parentId || cut.snapshotId !== snapshot.id ||
-    cut.presetId !== snapshot.presetId || !isAbsolute(cut.cwd) || hostCompatibility(cut.sourceVersion).family !== 'session-policy') {
+    cut.presetId !== snapshot.presetId || !isAbsolute(cut.cwd) || historicalHostFamily(cut.sourceVersion) !== 'session-policy') {
     unavailable('This legacy task has no verified RC workspace receipt. Use the isolated pre-upgrade RC profile to recover it.');
   }
   const query = ctx.get('sessionQuery');

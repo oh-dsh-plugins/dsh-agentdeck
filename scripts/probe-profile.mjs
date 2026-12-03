@@ -24,7 +24,7 @@ const { runProfile } = await nativeImport('@deepseek-ai/dsh/profile-boot');
 const { createLaunchEnvironmentSnapshot } = await nativeImport('@deepseek-ai/dsh-launch-environment');
 const boot = await runProfile({ profile, patchFiles: [patch], args: [], environment: createLaunchEnvironmentSnapshot([]) });
 try {
-  const names = boot.ctx.get('tools').definitions().map(tool => tool.name);
+  const names = boot.ctx.get('tools').getAll().map(tool => tool.name);
   for (const name of ['scene_agent_catalog', 'scene_agent_start', 'scene_agent_control', 'scene_agent_result']) {
     assert.equal(names.filter(value => value === name).length, 1, `Expected one active ${name}`);
   }

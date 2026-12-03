@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import test from 'node:test';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import {
   PRIVATE_TOOL, ROUTE, bounded, createNativeHarness, deferred,
   liveHost, noticeMessages, proveNativeSuccess,
@@ -26,27 +27,19 @@ test('model registry hides native tools and rejects forged calls with step admis
     for (const name of [PRIVATE_TOOL, 'list_subagent_models']) {
       assert.ok(h.ctx.tools.get(name, h.privateKey), `${name} must exist privately`);
       assert.equal(h.ctx.tools.get(name, h.parent), undefined);
-      assert.equal(h.ctx.tools.executable(name, h.parent), undefined);
       assert.equal(h.ctx.tools.get(name), undefined);
     }
     const signal = new AbortController().signal;
-    const toolSet = await h.ctx.tools.resolve({
-      agent: h.parent, modelSelection: h.parent.model.current(), signal,
-    });
-    try {
-      assert.ok(!h.ctx.tools.schemas(h.parent, toolSet)
-        .some(({ name }) => name === PRIVATE_TOOL || name === 'list_subagent_models'));
-      for (const name of [PRIVATE_TOOL, 'list_subagent_models']) {
-        const call = h.input({ ...ROUTE }, signal);
-        const batch = await h.ctx.tools.execute({
-          ...call, toolSet,
-          calls: call.calls.map((block) => ({ ...block, name })),
-        });
-        assert.equal(batch.results[0].result.isError, true);
-        assert.equal(batch.results[0].result.error.info.code, 'UNKNOWN_TOOL');
-      }
-    } finally {
-      toolSet.dispose();
+    const toolStep = ToolStep.capture(h.ctx.tools, h.parent);
+    assert.ok(!toolStep.declarations.some(({ name }) => name === PRIVATE_TOOL || name === 'list_subagent_models'));
+    for (const name of [PRIVATE_TOOL, 'list_subagent_models']) {
+      const call = h.input({ ...ROUTE }, signal);
+      const batch = await h.ctx.tools.execute({
+        ...call, toolStep,
+        calls: call.calls.map((block) => ({ ...block, name })),
+      });
+      assert.equal(batch.results[0].result.isError, true);
+      assert.equal(batch.results[0].result.error.info.code, 'UNKNOWN_TOOL');
     }
     assert.equal(h.starts.length, 0);
     assert.equal(h.adapter.requests.length, 0);
@@ -195,6 +188,44 @@ test('accepted native child survives caller signal cancellation and accepts only
   } finally {
     await h.close();
   }
+});
+
+test('a stock PTC parent retains run_code while private native delegation completes normally', async () => {
+  const h = await createNativeHarness({ parentToolRoot: 'ptc' });
+  try {
+    const parentEntries = () => h.ctx.tools.getAll(h.parent).map(tool => tool.name);
+    assert.deepEqual(parentEntries(), ['run_code']);
+    const step = ToolStep.capture(h.ctx.tools, h.parent);
+    assert.deepEqual(step.declarations.map(tool => tool.name), ['run_code']);
+    const forged = await h.ctx.tools.execute({ ...h.input(ROUTE), toolStep: step });
+    assert.equal(forged.results[0].result.error.info.code, 'UNKNOWN_TOOL');
+    assert.equal(h.starts.length, 0);
+    const result = await h.invoke(ROUTE);
+    assert.equal(result.isError, false, textOf(result));
+    await h.waitForSettlement();
+    assert.equal(h.starts.length, 1);
+    assert.equal(h.ends.length, 1);
+    assert.equal(noticeMessages(h).length, 1);
+    assert.deepEqual(parentEntries(), ['run_code']);
+    assert.equal(h.outcomes.find(value => value.exec.name === PRIVATE_TOOL).exec.agent, h.parent);
+  } finally { await h.close(); }
+});
+
+test('a stock PTC parent guard denies private native startup before accepting a child', async () => {
+  const h = await createNativeHarness({ parentToolRoot: 'ptc' });
+  try {
+    const release = h.parent.ctx.tools.guard(exec => {
+      assert.equal(exec.agent, h.parent);
+      return 'PTC parent denies native startup';
+    });
+    try {
+      const result = await h.invoke(ROUTE);
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /PTC parent denies native startup/);
+      assert.equal(h.starts.length, 0);
+      assert.equal(h.adapter.requests.length, 0);
+    } finally { release(); }
+  } finally { await h.close(); }
 });
 
 test('native harness teardown removes task-owned persistent data', async () => {

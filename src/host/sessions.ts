@@ -7,11 +7,10 @@ interface SubagentQueries { rootOf?(actor: RuntimeAgent): RuntimeAgent; resolveN
 interface Observation { projections?: { values?: { subagentCatalog?: unknown } }; [Symbol.dispose](): void }
 interface NativeQuery { observeSession(id: string, options: { signal?: AbortSignal }): Promise<Observation>; readSession(id: string, options?: { signal?: AbortSignal }): Promise<{ events: unknown; session: unknown }> }
 
-/** Accept only the two published receipt contracts. Ambiguity never triggers dispatch. */
+/** Accept the current published name receipt. Ambiguity never triggers dispatch. */
 export async function activationSession(value: unknown, actor: RuntimeAgent, signal: AbortSignal,
   runtime: Pick<SubagentQueries, 'resolveName'>): Promise<string> {
   if (!record(value) || value.kind !== 'activation') throw new Error('Native delegation did not return a recognized activation receipt; reconcile without repeating dispatch.');
-  if (typeof value.subagentId === 'string' && value.subagentId.trim() && value.name === undefined) return value.subagentId;
   if (typeof value.name === 'string' && value.name.trim() && value.subagentId === undefined && typeof runtime.resolveName === 'function') {
     const id = await runtime.resolveName(actor, value.name, signal);
     if (typeof id === 'string' && id.trim()) return id;
@@ -28,17 +27,16 @@ export class NativeSessionQueries implements SessionQueries {
   constructor(private readonly ctx: HostContext, private readonly version = getDshRuntimeVersion()) {
     this.registry = ctx.get('agents') as AgentDirectory;
     this.subagents = ctx.get('subagents') as SubagentQueries;
-    this.rootMode = typeof this.subagents?.rootOf === 'function' ? 'tree' : typeof this.registry?.roots === 'function' ? 'registry' : 'unavailable';
+    this.rootMode = typeof this.subagents?.rootOf === 'function' ? 'tree' : 'unavailable';
   }
   agent(id: string): RuntimeAgent | undefined { return this.registry?.get(id); }
   status(id: string): string | undefined { return this.agent(id)?.status; }
   roots(): RuntimeAgent[] {
     if (this.rootMode === 'tree') return this.registry.list().filter(agent => this.subagents.rootOf!(agent) === agent);
-    if (this.rootMode === 'registry') return this.registry.roots!();
     throw new Error('Native root Session discovery is unavailable; no unverified registry entries are exposed.');
   }
   diagnostics() {
-    return { compatibilityVersion: this.version, minimumVersion: '0.2.2-rc.1', rootDiscovery: this.rootMode,
+    return { compatibilityVersion: this.version, minimumVersion: '0.2.3-alpha.3', rootDiscovery: this.rootMode,
       activationReceipt: typeof this.subagents?.resolveName === 'function' ? 'name' : 'id', nativeProvider: !!this.subagents?.getProvider('spawn'), storage: true };
   }
   async events(id: string, signal?: AbortSignal): Promise<readonly NativeEvent[]> {

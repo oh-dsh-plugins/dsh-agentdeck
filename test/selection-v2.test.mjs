@@ -40,10 +40,11 @@ async function fixture() {
     await root.plugin(JsonStorage, { root: join(directory, 'store') });
     await root.plugin(Domains, { backend: 'json' });
     store = await AgentDeckStore.open(root);
-    root.provide('tools', { definitions: () => [], schemas: () => [], resolve: async () => ({ dispose() {} }) });
+    root.provide('tools', { getAll: () => [] });
     root.provide('agents', { list: () => [actor], get: id => id === actor.id ? actor : undefined });
     root.provide('subagents', { getProvider: () => ({}), rootOf: agent => agent });
     root.provide('sessionQuery', { observeSession: async () => ({ events: [], [Symbol.dispose]() {} }) });
+    root.provide('subagentModelSelection', { allowedRoutes: () => undefined });
     root.provide('agentPresets', { resolve: async id => ({ id }), register: async () => async () => {} });
     await root.plugin(LocalFileSystem, { cwd: directory });
     root.provide('workingDirectory', {
@@ -63,18 +64,14 @@ async function fixture() {
       },
       resolveCallConfig: async config => { calls.config.push({ ...config }); return { ...config, maxTokens: config.maxTokens ?? 4000 }; },
     });
-    controller = new AgentDeckController(root, store, { childContinuation: { enabled: false } }, undefined, { version: '0.2.2-rc.3', family: 'session-policy' });
+    controller = new AgentDeckController(root, store, { childContinuation: { enabled: false } }, undefined, { version: '0.2.3-alpha.3', family: 'live-policy' });
   }
   await activate();
   return { actor, calls, directory,
     get root() { return root; }, get store() { return store; }, get controller() { return controller; },
     allow(routes) {
-      root.get('sessionQuery').observeSession = async id => {
-        assert.equal(id, actor.id);
-        calls.observations++;
-        return { events: routes === undefined ? [] : [{ type: 'subagent/model-selection-policy', data: { allowedModels: routes } }],
-          [Symbol.dispose]() { calls.disposed++; } };
-      };
+      const settings = root.get('subagentModelSelection');
+      settings.allowedRoutes = () => { calls.observations++; return routes; };
     },
     async reopen() { await controller.dispose(); await root.fiber.dispose(); await activate(); },
     async close() {
@@ -104,9 +101,10 @@ function assertDeclared(preview, route) {
   for (const field of ['output', 'capacity', 'budget']) assert.equal(Object.hasOwn(preview, field), false);
 }
 
-test('unknown Session policy stays unknown in preview and blocks inherited task admission with its own code', async () => {
+test('unknown live policy blocks explicit task admission before native resolution', async () => {
   const f = await fixture();
   try {
+    await f.controller.save({ id: 'reader', text: definition({ model: { mode: 'fixed', provider: 'p', model: 'm' } }) });
     f.allow({ unsupported: true });
     const preview = await f.controller.preview('reader', f.actor);
     assert.equal(preview.authorization.status, 'unknown');
@@ -224,7 +222,7 @@ test('catalog distinguishes unknown authorization, inherited routes and an expli
     await f.controller.save({ id: 'reader', text: definition({ model: { mode: 'fixed', provider: 'p', model: 'm' } }) });
     const fixed = (await f.controller.catalog(f.actor)).agents.find(role => role.id === 'reader');
     assert.equal(fixed.authorization.status, 'denied', 'An explicit route must satisfy the saved policy even for the same model.');
-    assert.equal(fixed.authorization.policy, 'session');
+    assert.equal(fixed.authorization.policy, 'live');
     assert.deepEqual(fixed.authorization.allowedModels, []);
     assert.deepEqual(f.calls.metadata, []);
     assert.deepEqual(f.calls.config, []);
@@ -258,7 +256,7 @@ test('auto default authorization does not select another allowed candidate', asy
     assert.equal(preview.agent.available, true);
     assert.equal(preview.configuredSelection.model, 'large');
     assert.equal((await f.controller.catalog(f.actor)).agents.find(role => role.id === 'reader').authorization.status, 'denied');
-    assert.equal(f.calls.observations, f.calls.disposed);
+    assert.ok(f.calls.observations > 0, 'Authorization reads the current native settings for each operation.');
   } finally { await f.close(); }
 });
 
@@ -314,7 +312,7 @@ test('a denied selected route retains declaration metadata without claiming para
     assert.deepEqual(preview.recovery, { policy: 'native', contextWindow: 131072 });
     assert.deepEqual(f.calls.config, []);
     assert.equal(f.calls.observations, 1);
-    assert.equal(f.calls.disposed, 1);
+    assert.equal(f.calls.disposed, 0, 'Live policy reads do not acquire a Session-log observer.');
     assertNoDirectory(f.calls);
   } finally { await f.close(); }
 });
@@ -368,7 +366,7 @@ test('compact candidate summaries use only the configured pool and Session route
     assert.deepEqual(f.calls.config, []);
     assertNoDirectory(f.calls);
     assert.equal(f.calls.observations, 1);
-    assert.equal(f.calls.disposed, 1);
+    assert.equal(f.calls.disposed, 0, 'Live policy reads do not acquire a Session-log observer.');
     assert.deepEqual(f.store.runs(), []);
     assert.deepEqual(f.store.snapshots(), []);
   } finally { await f.close(); }

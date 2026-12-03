@@ -16,7 +16,7 @@ async function fixture(policy) {
     { seq: 1, type: 'step/start', data: { turn: 1, step: 1 } },
     { seq: 2, type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { code: 'SERVER' } } } },
   ];
-  const first = enrollContinuation({ id: 'task', childId: 'original-child', parentId: parent.id, snapshotId: 'snapshot', createdAt: 100 });
+  const first = enrollContinuation({ id: 'task', childId: 'original-child', parentId: parent.id, snapshotId: 'snapshot', createdAt: 100, policy: { enabled: true } });
   let current = decideContinuation(first, continuationEvidence(events), 200).value;
   events.push({ seq: 3, type: 'agent/inbox/spliced', data: {} }, { seq: 4, type: 'session/end-seed', data: {} });
   const state = { reads: [], reattached: [], finalReconciled: [], released: 0, writes: 0, beforeWrite: undefined,

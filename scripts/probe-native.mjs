@@ -27,14 +27,20 @@ import SessionQueryEngine from '@deepseek-ai/dsh-session-query';
 import SubagentRuntime from '@deepseek-ai/dsh-subagent';
 import * as NativeSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc';
+import NodePtcRuntime from '@deepseek-ai/dsh-ptc-runtime-node';
+import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local';
+import LocalSandbox from '@deepseek-ai/dsh-sandbox-local';
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy';
 import * as NativeSubagentTool from '@deepseek-ai/dsh-tool-subagent';
 import ToolsService from '@deepseek-ai/dsh-tools';
 import nativeToolsPackage from '@deepseek-ai/dsh-tools/package.json' with { type: 'json' };
-import { ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline';
+import { NativeToolRegistry, ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline';
 import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory';
 
-export const liveHost = /^0\.2\.3-alpha\.[12]$/.test(nativeToolsPackage.version);
+assert.equal(nativeToolsPackage.version, '0.2.3-alpha.3', 'This fixture requires the stock Alpha.3 SDK.');
+export const liveHost = true;
 export const PRIVATE_TOOL = 'agentdeck_native_private_probe';
 export const ROUTE = { provider: 'agentdeck-local-proof', model: 'parent' };
 export const CHILD_TEXT = 'Native child completed the isolated proof.';
@@ -88,8 +94,11 @@ export class LocalProofAdapter extends LlmAdapter {
   childGate;
   resolutionGate;
   setupReply;
+  failNextChildRequest = false;
+  retryPolicy;
 
   providerInfo(id) { return { id, name: 'Isolated local proof adapter' }; }
+  providerRetryPolicy() { return this.retryPolicy; }
 
   async listModels(provider) {
     return ['parent', 'allowed', 'forbidden'].map((id) => ({ provider, id, name: id }));
@@ -117,6 +126,10 @@ export class LocalProofAdapter extends LlmAdapter {
     if (!isParent) {
       this.childStarted.resolve(options);
       if (this.childGate) await cancellableGate(this.childGate.promise, options.signal);
+      if (this.failNextChildRequest) {
+        this.failNextChildRequest = false;
+        throw new LlmError('Temporary fixture provider failure', 'SERVER');
+      }
     }
     options.signal?.throwIfAborted();
     const text = this.setupReply ?? (isParent ? 'Parent received the native completion notice.' : CHILD_TEXT);
@@ -129,12 +142,13 @@ export class LocalProofAdapter extends LlmAdapter {
 
 /** Real native services; task-owned temporary JSONL data is removed on close. */
 export async function createNativeHarness({ policy, toolOptions = {}, holdChild = false, directory, resumeSessionId,
-  parentSessionId = 'native-proof-parent', beforeActivation } = {}) {
+  parentSessionId = 'native-proof-parent', beforeActivation, parentToolRoot = 'native', retryPolicy } = {}) {
   if (process.env.AGENTDECK_EXPECT_DSH_VERSION) assert.equal(nativeToolsPackage.version, process.env.AGENTDECK_EXPECT_DSH_VERSION, 'The fixture must resolve the selected isolated host');
   const tempParent = await realpath(tmpdir());
   const storageRoot = directory ? await realpath(directory) : await mkdtemp(join(tempParent, 'agentdeck-native-proof-'));
   const root = new Context();
   const adapter = new LocalProofAdapter();
+  adapter.retryPolicy = retryPolicy;
   if (holdChild) adapter.childGate = deferred();
   const events = [];
   const starts = [];
@@ -183,6 +197,12 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
     await root.plugin(LlmRuntime);
     await root.plugin(ToolsService);
     await root.plugin(NativeExecutor);
+    if (parentToolRoot === 'ptc') {
+      await root.plugin(LocalSubprocess);
+      await root.plugin(LocalSandbox);
+      await root.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: storageRoot });
+      await root.plugin(NodePtcRuntime);
+    }
     await root.plugin(JsonlPersistence, { root: join(storageRoot, 'sessions'), compression: 'none' });
     await root.plugin(ExactReadQuery);
     await root.plugin(AgentRegistry);
@@ -226,6 +246,8 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
     const privateKey = {};
     privateScope = createScope(ctx, privateKey);
     assert.equal(scopeParentOf(privateKey), undefined);
+    const privateRegistry = new NativeToolRegistry('AgentDeck private native fixture');
+    privateScope.ctx.tools.setRoot(privateRegistry);
     await privateScope.ctx.plugin(NativeSubagentTool, {
       provider: 'spawn', toolName: PRIVATE_TOOL, modelSelection: true,
       modelDiscovery: true, maxDepth: 1, ...toolOptions,
@@ -239,11 +261,13 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
       },
     });
     const parent = parentHandle.agent;
+    if (parentToolRoot === 'ptc') parent.ctx.tools.setRoot(new PtcToolRegistry(parent.ctx, { name: 'run_code' }));
+    else assert.equal(parentToolRoot, 'native');
     // The source controls definition lookup only. The caller remains the exact
     // published Agent, preserving policy scope, model policy and child lineage.
     const pipeline = new ToolExecutionPipeline(ctx, {
       get: (name) => name === PRIVATE_TOOL
-        ? ctx.tools.executable(name, privateKey)
+        ? privateRegistry.get(name, privateKey)
         : undefined,
     });
     let nextCall = 0;

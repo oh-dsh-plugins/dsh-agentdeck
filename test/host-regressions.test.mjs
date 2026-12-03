@@ -23,7 +23,7 @@ async function fixture() {
   await root.plugin(JsonStorage, { root: join(directory, 'store') });
   await root.plugin(Domains, { backend: 'json' });
   const store = await AgentDeckStore.open(root);
-  root.provide('tools', { definitions: () => [], schemas: () => [], resolve: async () => ({ dispose() {} }) });
+  root.provide('tools', { getAll: () => [] });
   root.provide('agents', { list: () => [], get: () => undefined });
   root.provide('subagents', { getProvider: () => ({}), rootOf: agent => agent });
   root.provide('sessionQuery', { observeSession: async () => ({ events: [], [Symbol.dispose]() {} }) });
@@ -113,7 +113,7 @@ test('selected project role can be a derivation parent and external edits are no
     const target = { id: saved.id, cwd: 'other' };
     const rpcCatalog = await f.controller.operation('catalog', target, f.actor);
     const derivedB = rpcCatalog.agents.find(r => r.id === saved.id);
-    const inheritsWorkspace = nativeToolsPackage.version === '0.2.3-alpha.2';
+    const inheritsWorkspace = true;
     if (inheritsWorkspace) {
       await assert.rejects(f.controller.operation('candidates', target, f.actor), { code: 'AGENTDECK_WORKSPACE_MISMATCH' });
       await assert.rejects(f.controller.operation('preview', target, f.actor), { code: 'AGENTDECK_WORKSPACE_MISMATCH' });
@@ -290,7 +290,7 @@ test('live Session choices retain ordinary forks and exclude delegated children 
     const catalog = await f.controller.catalog();
     assert.deepEqual(catalog.sessions.map(session => session.id), [root.id, fork.id]);
     assert.equal(catalog.runtime.compatibilityVersion, nativeToolsPackage.version);
-    assert.equal(catalog.runtime.minimumVersion, '0.2.2-rc.1');
+    assert.equal(catalog.runtime.minimumVersion, '0.2.3-alpha.3');
     assert.equal(catalog.runtime.rootDiscovery, 'tree');
   } finally { await f.close(); }
 });

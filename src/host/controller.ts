@@ -101,7 +101,7 @@ export class AgentDeckController {
   private names(): string[] {
     // An advisory page read must not initialize every dynamic tool provider.
     // Actual child scopes still resolve and enforce their own executable tools.
-    return this.ctx.tools.definitions().map((definition: any) => definition.name);
+    return this.ctx.tools.getAll().map(definition => definition.name);
   }
   private roleView(role: AgentDefinition, names: string[], blocked = false, evidence?: BrowserEvidence) {
     const files = !!this.ctx.get('fs' as any) && !!this.ctx.get('workingDirectory' as any);

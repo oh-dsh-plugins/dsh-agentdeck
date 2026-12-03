@@ -8,7 +8,7 @@ import { WriteOutcomeUnknownError } from '../lib/host/store.js';
 
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 function fixture({ retryAfter = 0 } = {}) {
-  const first = enrollContinuation({ id: 'task', childId: 'child', parentId: 'parent', snapshotId: 'snapshot', createdAt: 100 });
+  const first = enrollContinuation({ id: 'task', childId: 'child', parentId: 'parent', snapshotId: 'snapshot', createdAt: 100, policy: { enabled: true } });
   // Orchestration unit double: real storage quarantine and real native barriers
   // have separate suites. No model execution or process recovery is simulated.
   const values = new Map([[first.id, structuredClone(first)]]);

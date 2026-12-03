@@ -20,11 +20,8 @@ import {
 } from '../scripts/probe-native.mjs';
 
 let serial = 0;
-// Ordinary-host regressions explicitly opt out of the new native prerequisite.
-// Default-enabled acceptance must pass childContinuation: null and may not count
-// this opt-out fixture as proof that an unmodified host supports recovery.
-export async function fixture({ holdChild = false, subprocess = true, allowNativeFallback = false, childContinuation = { enabled: false }, policy, web = false, parentCompaction = false, omitRecovery = false, directory, resumeSessionId, parentSessionId, plugin = AgentDeck, beforeActivation } = {}) {
-  const h = await createNativeHarness({ holdChild, policy, directory, resumeSessionId, parentSessionId, beforeActivation });
+export async function fixture({ holdChild = false, subprocess = true, allowNativeFallback = false, childContinuation, policy, web = false, parentCompaction = false, omitRecovery = false, directory, resumeSessionId, parentSessionId, plugin = AgentDeck, beforeActivation, parentToolRoot = 'native', retryPolicy } = {}) {
+  const h = await createNativeHarness({ holdChild, policy, directory, resumeSessionId, parentSessionId, beforeActivation, parentToolRoot, retryPolicy });
   const webCalls = [];
   const webReadyCalls = [];
   let hostFiber;
@@ -71,16 +68,16 @@ export async function fixture({ holdChild = false, subprocess = true, allowNativ
     ] }), 'parent preset');
     if (web || parentCompaction) await bounded(presets.select(h.parent, 'fixture-standard'), 'parent scoped consumers');
     h.parent.options.maxTokens = 1536;
-    const config = { customAgentDirs: [], projectConfigDirectory: '.dsh/agentdeck', allowNativeFallback, ...(childContinuation === null ? {} : { childContinuation }) };
+    const config = { customAgentDirs: [], projectConfigDirectory: '.dsh/agentdeck', allowNativeFallback, ...(childContinuation == null ? {} : { childContinuation }) };
     const mountHost = async () => {
       hostFiber = ctx.plugin(plugin, config);
       await bounded(hostFiber, 'actual AgentDeck Host plugin');
     };
     if (plugin) await mountHost();
-    const call = async (name, args = {}, { id = `host-call-${++serial}`, agent = h.parent, signal = new AbortController().signal, toolSet } = {}) => {
+    const call = async (name, args = {}, { id = `host-call-${++serial}`, agent = h.parent, signal = new AbortController().signal, toolStep } = {}) => {
       const batch = await bounded(ctx.tools.execute({
         calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }], agent, signal,
-        ...(toolSet === undefined ? {} : { toolSet }),
+        ...(toolStep === undefined ? {} : { toolStep }),
       }), `Host pipeline ${name}`, 15_000);
       assert.equal(batch.results.length, 1);
       return batch.results[0].result;

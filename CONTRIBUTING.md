@@ -4,7 +4,7 @@ Bug reports, focused fixes and documentation improvements are welcome. Open an i
 
 ## Development
 
-Use a POSIX development environment with an installed DSH CLI at one of these six exact versions: `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.4`, `0.2.2-rc.5` or `0.2.3-alpha.2`. DSH `0.2.3-alpha.1` is unsupported and is not a compatibility gate. The plugin requires Node.js `>=24.9.0`; DSH `0.2.3-alpha.2` requires `^24.22.3 || >=26.13.1`.
+Use a POSIX development environment with exact official DSH `0.2.3-alpha.3` and Node.js `>=24.22.3`, also satisfying DSH's own engine range. Earlier Session formats are supported for migration checks. See the [migration guide](docs/migration.md).
 
 ```sh
 npm ci --ignore-scripts

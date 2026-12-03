@@ -12,7 +12,8 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import { LlmError } from '@deepseek-ai/dsh-llm';
 import * as AgentDeck from '../lib/index.js';
 import { textRevision } from '../lib/host/store.js';
@@ -22,6 +23,38 @@ import {
 
 import { fixture, text, success, ownerSave, start } from '../scripts/fixture-host.mjs';
 let serial = 0;
+
+test('actual Host preserves the parent PTC root through native-leaf dispatch or sandbox refusal', async t => {
+  const f = await fixture({ holdChild: true, parentToolRoot: 'ptc', subprocess: false });
+  try {
+    const rootNames = () => f.ctx.tools.getAll(f.h.parent).map(tool => tool.name);
+    assert.deepEqual(rootNames(), ['run_code']);
+    const program = await f.call('run_code', { description: 'Inspect AgentDeck and start one reader', code: `
+      const catalog = await tools.scene_agent_catalog({});
+      if (!catalog.agents.some(role => role.id === 'reader')) throw new Error('Missing reader');
+      const result = await tools.scene_agent_start({ role: 'reader', prompt: 'Read only the authorized fixture evidence.' });
+      console.log(JSON.stringify(result));
+    ` });
+    if (program.isError && /sandbox-unavailable/.test(text(program))) {
+      assert.equal(f.h.starts.length, 0);
+      assert.equal([...f.domain().table('runs').entries()].length, 0);
+      assert.deepEqual(rootNames(), ['run_code']);
+      t.diagnostic('PTC runtime execution unavailable in the OS sandbox; verified refusal without child acceptance only.');
+      return;
+    }
+    success(program);
+    await bounded(f.h.adapter.childStarted.promise, 'PTC parent native leaf request');
+    const run = [...f.domain().table('runs').entries()][0][1];
+    assert.equal(run.phase, 'accepted');
+    const request = f.h.adapter.requests.find(request => request.sessionId === run.childId);
+    assert.ok(request.tools.some(tool => tool.name === 'read'));
+    assert.ok(!request.tools.some(tool => ['run_code', 'scene_agent_start', 'write'].includes(tool.name)));
+    assert.deepEqual(rootNames(), ['run_code']);
+    f.h.adapter.childGate.resolve(); await f.h.waitForSettlement();
+    assert.equal(noticeMessages(f.h).length, 1);
+    t.diagnostic('agentdeck behavior: parent-ptc passed');
+  } finally { await f.close(); }
+});
 
 // Deliberately imports the complete lib/index.js Host entry. Narrow controller
 // tests cannot establish that its domain, dependency graph or preset can mount.
@@ -162,7 +195,7 @@ test('namespaced Host controls retain native ownership while ordinary Team tool 
     const cancelled = success(await f.call('scene_agent_result', { childId: child.id }));
     assert.equal(cancelled.status, 'cancelled');
     assert.equal(cancelled.nativeStop.kind, 'aborted');
-    const control = f.ctx.tools.schemas(f.h.parent).find(tool => tool.name === 'scene_agent_control');
+    const control = projectToolSchema(ToolStep.capture(f.ctx.tools, f.h.parent).declarations.find(tool => tool.name === 'scene_agent_control'), true);
     assert.deepEqual(control.parameters.properties.action.enum, ['status', 'continue', 'interrupt']);
     f.h.adapter.childStarted = deferred();
     const teamReceipt = success(await f.h.invoke({ name: 'fixture-team', description: 'Independent native Team sibling' }));
@@ -548,16 +581,14 @@ test('preset-scoped native web consumers admit general and researcher fetches wh
       assert.match(text(write), /does not permit tool write/);
       if (webEnabled) {
         const controller = new AbortController();
-        const toolSet = await f.ctx.tools.resolve({ agent: child, modelSelection: child.model.current(), signal: controller.signal });
-        try {
-          assert.ok(f.ctx.tools.schemas(child, toolSet).some(tool => tool.name === 'web_fetch'));
-          const url = `https://fixture.invalid/${role}`;
-          const fetched = await f.call('web_fetch', { url }, { agent: child, signal: controller.signal, toolSet });
-          success(fetched);
-          assert.match(text(fetched), /Deterministic local web evidence/);
-          assert.equal(f.webCalls.at(-1).request.url, url);
-          assert.equal(f.webCalls.at(-1).signal, controller.signal, 'native web consumer must preserve caller cancellation');
-        } finally { toolSet.dispose(); }
+        const toolStep = ToolStep.capture(f.ctx.tools, child);
+        assert.ok(toolStep.declarations.some(tool => tool.name === 'web_fetch'));
+        const url = `https://fixture.invalid/${role}`;
+        const fetched = await f.call('web_fetch', { url }, { agent: child, signal: controller.signal, toolStep });
+        success(fetched);
+        assert.match(text(fetched), /Deterministic local web evidence/);
+        assert.equal(f.webCalls.at(-1).request.url, url);
+        assert.equal(f.webCalls.at(-1).signal, controller.signal, 'native web consumer must preserve caller cancellation');
       } else {
         assert.equal(f.ctx.tools.get('web_fetch', child), undefined);
         const missing = await f.call('web_fetch', { url: 'https://fixture.invalid/reader' }, { agent: child });

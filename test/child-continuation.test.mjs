@@ -5,7 +5,7 @@ import {
   decideContinuation, acknowledgeContinuation, acknowledgeFinal,
 } from '../lib/host/continuation.js';
 
-const initial = (policy) => enrollContinuation({ id: 'task-1', childId: 'child-1', parentId: 'parent-1', snapshotId: 'snapshot-1', createdAt: 100, policy });
+const initial = (policy) => enrollContinuation({ id: 'task-1', childId: 'child-1', parentId: 'parent-1', snapshotId: 'snapshot-1', createdAt: 100, policy: { enabled: true, ...policy } });
 const event = (type, data = {}) => ({ type, data });
 const ending = (code = 'SERVER', extra = {}) => event('turn/end', { reason: { kind: 'error', error: { code, message: 'provider failure', ...extra } } });
 const history = (...events) => events.map((value, seq) => ({ ...value, seq }));
@@ -19,9 +19,9 @@ const tool = (callId = 'call-1', text = 'actual artifact content', name = 'write
 
 const noMutation = (value) => { Object.freeze(value.binding); Object.freeze(value.policy); Object.freeze(value.progressKeys); return Object.freeze(value); };
 
-test('child continuation defaults to one finite follow-up and rejects malformed settings', () => {
-  assert.deepEqual(childContinuationPolicy(), { enabled: true, maxContinuations: 1 });
-  assert.deepEqual(childContinuationPolicy({ maxContinuations: 0 }), { enabled: true, maxContinuations: 0 });
+test('legacy child continuation is opt-in with a finite budget and rejects malformed settings', () => {
+  assert.deepEqual(childContinuationPolicy(), { enabled: false, maxContinuations: 1 });
+  assert.deepEqual(childContinuationPolicy({ maxContinuations: 0 }), { enabled: false, maxContinuations: 0 });
   for (const maxContinuations of [-1, Infinity, NaN, 0.5, Number.MAX_SAFE_INTEGER + 1, '1']) assert.throws(() => childContinuationPolicy({ maxContinuations }), /finite/);
   assert.throws(() => childContinuationPolicy({ enabled: 'true' }), /boolean/);
 });

@@ -2,6 +2,13 @@
 
 Notable source changes are recorded here. Version numbers identify the project source; they do not imply an npm publication or a GitHub Release.
 
+## 0.3.4 — DSH Alpha.3 and native request retry
+
+- Require official DSH `0.2.3-alpha.3`. Delegate through its public tool pipeline and preserve the native caller, model authorization, cancellation and completion delivery.
+- Use DSH's `llm-retry` for transient model request failures. Retries stay in the same child, and the parent receives one final notice. Legacy durable continuation is an explicit opt-in with separate host requirements.
+- Add a read-only migration preflight for stopped source profiles. It checks the stored Session inventory, workspace evidence and inherited history before target migration.
+- Verify the packed archive on stock Alpha.3, including native request retry and parent programmatic tool calling.
+
 ## 0.3.3 — Child continuation and model display
 
 - Show the actual child model and reasoning effort as static values in the composer, using the current child's native model projection.
