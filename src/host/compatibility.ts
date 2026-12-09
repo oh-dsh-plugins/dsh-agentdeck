@@ -1,7 +1,8 @@
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
 import type { HostContext, RuntimeAgent } from './types.js';
 
-export const supportedHosts = { '0.2.3-alpha.3': 'live-policy' } as const;
+export const supportedHosts = { '0.2.3-alpha.3': 'live-policy', '0.2.3-alpha.4': 'live-policy' } as const;
+export type SupportedHostVersion = keyof typeof supportedHosts;
 export type HostFamily = 'session-policy' | 'live-policy';
 
 /** Interpret saved receipts without admitting these releases as current runtimes. */
@@ -11,11 +12,12 @@ export function historicalHostFamily(version: string): HostFamily | undefined {
   return undefined;
 }
 
-export function hostCompatibility(version = getDshRuntimeVersion()): { version: string; family: HostFamily } {
+export function hostCompatibility(version = getDshRuntimeVersion()): { version: SupportedHostVersion; family: HostFamily } {
   if (!Object.hasOwn(supportedHosts, version)) {
     throw new Error(`[AGENTDECK_UNSUPPORTED_DSH] DSH ${version} has no verified AgentDeck adapter.`);
   }
-  return { version, family: supportedHosts[version as keyof typeof supportedHosts] };
+  const supported = version as SupportedHostVersion;
+  return { version: supported, family: supportedHosts[supported] };
 }
 
 export class WorkspaceCompatibilityError extends Error {

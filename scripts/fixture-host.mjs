@@ -20,8 +20,8 @@ import {
 } from '../scripts/probe-native.mjs';
 
 let serial = 0;
-export async function fixture({ holdChild = false, subprocess = true, allowNativeFallback = false, childContinuation, policy, web = false, parentCompaction = false, omitRecovery = false, directory, resumeSessionId, parentSessionId, plugin = AgentDeck, beforeActivation, parentToolRoot = 'native', retryPolicy } = {}) {
-  const h = await createNativeHarness({ holdChild, policy, directory, resumeSessionId, parentSessionId, beforeActivation, parentToolRoot, retryPolicy });
+export async function fixture({ holdChild = false, subprocess = true, allowNativeFallback = false, childContinuation, policy, web = false, parentCompaction = false, omitRecovery = false, directory, resumeSessionId, parentSessionId, plugin = AgentDeck, beforeActivation, parentToolRoot = 'native', retryPolicy, persistence, workingDirectory } = {}) {
+  const h = await createNativeHarness({ holdChild, policy, directory, resumeSessionId, parentSessionId, beforeActivation, parentToolRoot, retryPolicy, persistence, workingDirectory });
   const webCalls = [];
   const webReadyCalls = [];
   let hostFiber;

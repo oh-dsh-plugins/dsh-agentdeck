@@ -26,8 +26,8 @@ AgentDeck does not add a classifier model or a separate execution loop. Configur
 
 | Component | Supported baseline |
 | --- | --- |
-| AgentDeck | `0.3.4` |
-| DeepSeek Harness | The current source targets exact official `0.2.3-alpha.3`. |
+| AgentDeck | `0.3.5` |
+| DeepSeek Harness | The current source targets official `0.2.3-alpha.3` and `0.2.3-alpha.4` with one archive. |
 | Node.js | `>=24.22.3`, also subject to the target DSH engine range. |
 | Development environment | DSH CLI on `PATH`; the host-link helper uses a POSIX shell |
 | Optional capabilities | Existing web providers, native tools, or a supported browser integration |
@@ -49,7 +49,7 @@ For local acceptance before publication, install the archive from [Build from so
 Once this version is published, install it from npm:
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.4
+dsh plugin --profile web add dsh-agentdeck@0.3.5
 ```
 
 Use your actual profile name instead of `web`. Restart DSH when the manager requests it, then refresh the existing Harness page.
@@ -59,11 +59,11 @@ Use your actual profile name instead of `web`. Restart DSH when the manager requ
 Follow the host's upgrade guidance and check existing tasks before resuming them. See the [migration guide](docs/migration.md).
 ### GitHub Release archive
 
-Download `dsh-agentdeck-0.3.4.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest). The `.tgz` asset is the compiled npm installation package. GitHub's automatic source archives exclude the runtime build.
+Download `dsh-agentdeck-0.3.5.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest). The `.tgz` asset is the compiled npm installation package. GitHub's automatic source archives exclude the runtime build.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.4.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.3.5.tgz
 ```
 
 ### Build from source
@@ -78,7 +78,7 @@ npm run dev:link-host
 npm run build
 mkdir -p artifacts
 npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.4.tgz
+dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.5.tgz
 ```
 
 Use your actual profile name instead of `web`. `dev:link-host` locates the installed DSH CLI and links its existing public peer packages into this checkout; it does not edit the host or active profile. Set `AGENTDECK_DSH_ROOT` to the exact intended host's `@deepseek-ai/dsh` package directory if CLI discovery is unavailable or selects another installation, not to a profile or the parent `node_modules` directory. Its JSON output reports `hostRoot`, the host `version` and `linked` packages; check that it identifies the intended installation.

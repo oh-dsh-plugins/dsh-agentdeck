@@ -26,8 +26,8 @@ AgentDeck 不增加分类模型或独立执行循环。配置了某项能力或�
 
 | 组件 | 支持基线 |
 | --- | --- |
-| AgentDeck | `0.3.4` |
-| DeepSeek Harness | 当前源码面向官方 `0.2.3-alpha.3`。 |
+| AgentDeck | `0.3.5` |
+| DeepSeek Harness | 同一安装包面向官方 `0.2.3-alpha.3` 和 `0.2.3-alpha.4`。 |
 | Node.js | `>=24.22.3`，同时满足目标 DSH 自身的引擎范围。 |
 | 开发环境 | `PATH` 中可找到 DSH CLI；宿主依赖链接脚本使用 POSIX shell |
 | 可选能力 | 已有网页服务、原生工具或受支持的浏览器集成 |
@@ -49,7 +49,7 @@ AgentDeck 旧配置 `childContinuation` 对新任务默认关闭。显式开启�
 此版本发布后，可从 npm 安装。
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.4
+dsh plugin --profile web add dsh-agentdeck@0.3.5
 ```
 
 使用其他配置档（profile）时，将 `web` 替换为实际名称。管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。
@@ -59,11 +59,11 @@ dsh plugin --profile web add dsh-agentdeck@0.3.4
 切换 DSH 版本时，请遵循宿主的升级说明，并在恢复已有任务前完成检查。见[迁移指南](docs/migration.md)。
 ### GitHub Release 安装包
 
-从 [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest) 下载 `dsh-agentdeck-0.3.4.tgz` 和 `SHA256SUMS`。`.tgz` 附件是包含编译后运行文件的 npm 安装包。GitHub 自动生成的源码压缩包不包含这些构建结果。
+从 [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest) 下载 `dsh-agentdeck-0.3.5.tgz` 和 `SHA256SUMS`。`.tgz` 附件是包含编译后运行文件的 npm 安装包。GitHub 自动生成的源码压缩包不包含这些构建结果。
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.4.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.3.5.tgz
 ```
 
 ### 从源码构建
@@ -78,7 +78,7 @@ npm run dev:link-host
 npm run build
 mkdir -p artifacts
 npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.4.tgz
+dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.5.tgz
 ```
 
 使用其他配置档（profile）时，将 `web` 替换为实际名称。`dev:link-host` 查找已安装的 DSH CLI，并将其现有公开同伴依赖链接到当前项目，不修改宿主或活动配置档。如果无法发现 CLI 或选中了另一套安装，通过 `AGENTDECK_DSH_ROOT` 指定目标宿主的确切 `@deepseek-ai/dsh` 包目录，而非配置档或上层 `node_modules` 目录。脚本的 JSON 输出包含 `hostRoot`、宿主 `version` 及 `linked` 包列表，请确认它指向预期安装。

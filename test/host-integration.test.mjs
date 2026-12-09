@@ -137,7 +137,7 @@ test('versioned readable completion traverses the actual native child, durable r
     const result = success(await f.call('scene_agent_result', { childId: run.childId }));
     assert.equal(result.status, 'completed');
     assert.equal(result.nativeOutcome, 'completed');
-    assert.deepEqual(result.report, { format: 'agentdeck-result-v1', valid: true, reason: 'valid' });
+    assert.deepEqual(result.report, { format: 'agentdeck-result-v1', valid: true, reason: 'valid', status: 'completed', hasEvidence: true });
     assert.deepEqual(result.evidence, payload.evidence);
     assert.equal(result.rawText, response);
     assert.deepEqual(result.executionPolicy, { version: 2, recovery: 'native', limits: null });
@@ -154,6 +154,48 @@ test('versioned readable completion traverses the actual native child, durable r
     assert.equal(new Set(f.h.starts.map(info => info.id)).size, 1);
     assert.deepEqual(f.domain().table('snapshots').get(run.revision), before);
   } finally { await f.close(); }
+});
+
+test('pilot roles receive numbered checks and readable material through the existing native start', async t => {
+  const cases = [
+    { role: 'code-scout', file: 'entry.mjs', material: 'export const entry = 1;\n', check: 'C1 Locate the exported entry.' },
+    { role: 'reviewer', file: 'current.diff', material: '- export const retry = 1;\n+ export const retry = 0;\n', check: 'C1 Identify the behavior changed by the diff.' },
+  ];
+  for (const { role, file, material, check } of cases) {
+    await t.test(role, async () => {
+      const f = await fixture({ holdChild: true });
+      try {
+        await writeFile(join(f.h.storageRoot, file), material);
+        const prompt = [
+          `Goal: read the authorized fixture material in ${file}.`,
+          `Acceptance: ${check}`,
+          'Use coverage to map C1 to its evidence or explain what could not be checked. Cite each finding once.',
+        ].join('\n');
+        const response = 'STATUS: DONE\n\nChecked C1.\n\n```agentdeck-result-v1\n' + JSON.stringify({
+          status: 'completed', summary: 'Checked C1.', evidence: [{ path: file, line: 1 }],
+          coverage: { C1: { status: 'checked', evidence: 1 } }, artifacts: [], limitations: [],
+        }) + '\n```';
+        f.h.adapter.setupReply = response;
+        const run = success(await start(f, { role, prompt }));
+        await bounded(f.h.adapter.childStarted.promise, `${role} pilot request`);
+        const request = f.h.adapter.requests.find(item => item.sessionId === run.childId);
+        assert.ok(request.messages.some(message => message.role === 'user' && message.content.some(block => block.type === 'text' && block.text.includes(prompt))));
+        assert.ok(request.messages.some(message => message.role === 'system' && message.content.some(block => block.type === 'text' && block.text.includes(`AgentDeck role: ${role}`))));
+        const child = f.ctx.agents.get(run.childId);
+        assert.ok(child);
+        const read = await f.call('read', { file_path: file }, { agent: child });
+        assert.equal(read.isError, false, text(read));
+        for (const line of material.trimEnd().split('\n')) assert.ok(text(read).includes(line), `Read must include ${line}`);
+        f.h.adapter.childGate.resolve();
+        await f.h.waitForSettlement();
+        const notices = noticeMessages(f.h);
+        assert.equal(notices.length, 1);
+        assert.ok(notices[0].content.some(block => block.type === 'text' && block.text === response));
+        const result = success(await f.call('scene_agent_result', { childId: run.childId }));
+        assert.deepEqual(result.coverage, { C1: { status: 'checked', evidence: 1 } });
+      } finally { await f.close(); }
+    });
+  }
 });
 
 test('namespaced Host controls retain native ownership while ordinary Team tool names are shadowed', async () => {

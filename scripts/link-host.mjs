@@ -18,7 +18,7 @@ const moduleRoot = process.env.AGENTDECK_DSH_MODULE_ROOT
   ? await realpath(resolve(process.env.AGENTDECK_DSH_MODULE_ROOT)) : join(hostRoot, 'node_modules');
 const hostManifest = JSON.parse(await readFile(join(hostRoot, 'package.json'), 'utf8'));
 if (hostManifest.name !== '@deepseek-ai/dsh') throw new Error(`Not a DSH package: ${hostRoot}`);
-const packages = hostPackages(manifest);
+const packages = hostPackages(manifest, hostManifest.version);
 const required = new Set(Object.keys(manifest.peerDependencies ?? {}));
 const hostRequire = createRequire(join(hostRoot, 'package.json'));
 const linked = [];

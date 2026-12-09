@@ -2,6 +2,13 @@
 
 Notable source changes are recorded here. Version numbers identify the project source; they do not imply an npm publication or a GitHub Release.
 
+## 0.3.5 — DSH Alpha.4 compatibility and clearer task results
+
+- Adapt the native tool caller context for DSH `0.2.3-alpha.4` alongside `0.2.3-alpha.3`.
+- Gate compatibility on the same archive in both stock hosts and on forward cold reopens with JSONL and SQLite.
+- Show unconfirmed endings for historical tasks without active native execution. Label the agent's stated outcome, evidence presence, and candidate source in task details.
+- Preserve native blocked outcomes and clearly label previously read results during a refresh. Keep open evidence and stop details expanded when rereading the same result.
+
 ## 0.3.4 — DSH Alpha.3 and native request retry
 
 - Require official DSH `0.2.3-alpha.3`. Delegate through its public tool pipeline and preserve the native caller, model authorization, cancellation and completion delivery.

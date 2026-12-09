@@ -204,6 +204,22 @@ test('registered native callbacks close one logical settlement and leave immutab
   } finally { await f.close(); }
 });
 
+test('legacy running ownership does not hide an inactive native result', async () => {
+  const f = await fixture();
+  try {
+    const run = await f.start();
+    assert.equal(f.store.getContinuation(run.id).phase, 'running');
+    const result = () => f.controller.result({ childId: run.childId }, f.actor);
+    const failed = await result();
+    assert.equal(failed.nativeOutcome, 'error');
+    assert.equal(failed.status, 'failed');
+    f.events.pop();
+    const reopened = await result();
+    assert.equal(reopened.status, 'end-unconfirmed');
+    assert.equal(reopened.childContinuation.phase, 'running');
+  } finally { await f.close(); }
+});
+
 test('invalid controls do not preempt recovery; valid manual interruption is serialized and never refills its budget', async () => {
   const f = await fixture();
   let automatic;

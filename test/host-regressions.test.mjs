@@ -362,15 +362,15 @@ test('inherited disable requires consent and a global role cannot depend on a pr
   } finally { await f.close(); }
 });
 
-test('latest cancelled or running turn cannot inherit an older completed report', async () => {
+test('latest cancelled or unconfirmed turn cannot inherit an older completed report', async () => {
   const previous = [turn('turn/start'), assistant(report), turn('turn/end', { reason: { kind: 'completed' } })];
   const cancelled = await readRunResult(resultContext([...previous, turn('turn/start'), turn('turn/end', { reason: { kind: 'aborted' } })]), run);
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(cancelled.rawText, '');
   assert.deepEqual(cancelled.evidence, []);
-  const running = await readRunResult(resultContext([...previous, turn('turn/start')]), run);
-  assert.equal(running.status, 'running');
-  assert.equal(running.summary, '');
+  const unconfirmed = await readRunResult(resultContext([...previous, turn('turn/start')]), run);
+  assert.equal(unconfirmed.status, 'end-unconfirmed');
+  assert.equal(unconfirmed.summary, '');
 });
 
 test('result continuation requires the same report revision', async () => {

@@ -19,6 +19,30 @@ const plugin = registration.factory(name => {
 });
 const clone = value => JSON.parse(JSON.stringify(value));
 const ok = value => ({ ok: true, value });
+
+test('result facts distinguish a native failure, a legacy completion claim and missing evidence', () => {
+  const t = key => plugin.dictionaries.zh[key];
+  const result = { nativeOutcome: 'error', report: { format: 'legacy-json', reason: 'valid', valid: true, status: 'completed', hasEvidence: false } };
+  const rows = Object.fromEntries(plugin.resultFactRows(result, t));
+  assert.equal(rows['原生结束状态'], '错误');
+  assert.equal(rows['代理自报结果'], '已完成');
+  assert.equal(rows['报告格式'], '历史格式（完整 JSON）');
+  assert.equal(rows['证据'], '未附证据');
+  assert.equal(Object.fromEntries(plugin.resultFactRows({ ...result, evidence: [], report: { ...result.report, hasEvidence: true } }, t))['证据'], undefined);
+  for (const [locale, label, abort, limit] of [
+    ['zh', '原生结束状态', '已取消', '达到输出令牌上限'],
+    ['en', 'Native terminal outcome', 'Cancelled', 'Output token limit reached'],
+  ]) {
+    const translate = key => plugin.dictionaries[locale][key];
+    for (const [nativeOutcome, expected] of [['aborted', abort], ['max-tokens', limit]]) {
+      assert.equal(Object.fromEntries(plugin.resultFactRows({ nativeOutcome }, translate))[label], expected);
+    }
+  }
+  assert.equal(t('status.end-unconfirmed'), '结束状态未确认');
+  assert.equal(plugin.candidateSourceText({ source: 'recommended' }, t), '调用方指定候选');
+  assert.equal(plugin.candidateSourceText({ source: 'default' }, t), '使用默认候选');
+  assert.equal(plugin.candidateSourceText(undefined, t), null);
+});
 const general = {
   schemaVersion: 3, id: 'general', title: { en: 'General', zh: '通用' },
   description: { en: 'General tasks', zh: '通用任务' }, instructions: 'Preserve task authorization.',
@@ -436,17 +460,62 @@ test('native stop pages stay separate from result text and share its revision', 
   } finally { controller.dispose(); }
 });
 
-test('a stale result page preserves loaded text and a first-page reload replaces it', async () => {
+test('stale result facts and text are labeled as previous until the first page is read again', async () => {
+  const fragment = Symbol('Fragment');
+  const view = registration.factory(() => ({ Fragment: fragment, createElement(type, props, ...children) {
+    if (typeof type === 'function') return type({ ...props, children: children.length === 1 ? children[0] : children });
+    return { type, props, children };
+  } }));
+  function* elements(value) {
+    if (Array.isArray(value)) for (const item of value) yield* elements(item);
+    else if (value && typeof value === 'object') {
+      yield value;
+      yield* elements(value.children);
+    }
+  }
+  const t = (key, values = {}) => (plugin.dictionaries.zh[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? '');
   let revision = 'old';
-  const run = { id: 'run', childId: 'child-a', parentId: 'parent', phase: 'accepted', nativeStatus: 'running' };
-  const { controller } = harness(call => call.endpoint === 'agentdeck.runs' ? ok({ runs: [run] }) : ok({
-    childId: 'child-a', status: 'running', rawText: revision, resultRevision: revision,
-    totalCharacters: 10, nextOffset: call.payload.offset ? undefined : revision.length,
-  }));
+  let readGate;
+  const run = { id: 'run', childId: 'child-a', parentId: 'parent', phase: 'accepted', nativeStatus: 'idle', revision: 'saved-role' };
+  const { controller } = harness(async call => {
+    if (call.endpoint === 'agentdeck.runs') return ok({ runs: [run] });
+    if (readGate) await readGate.promise;
+    return ok({
+      childId: 'child-a', status: revision === 'old' ? 'completed' : 'blocked',
+      nativeOutcome: revision === 'old' ? 'completed' : 'blocked', nativeStop: { kind: revision === 'old' ? 'completed' : 'blocked' },
+      report: { format: 'agentdeck-result-v1', status: 'completed', reason: 'valid', valid: true, hasEvidence: true },
+      evidence: ['saved evidence'], rawText: revision, resultRevision: revision,
+      totalCharacters: 10, nextOffset: call.payload.offset ? undefined : revision.length,
+    });
+  });
+  const render = () => [...elements(view.Runs({ state: controller.getSnapshot(), controller, t, locale: { getSnapshot: () => ({ active: 'zh' }) } }))];
+  const withLabel = (nodes, label) => nodes.find(node => node?.props?.['aria-label'] === label);
+  const resultBody = () => render().find(node => withLabel(node.children, t('resultFacts')));
   try {
     await controller.loadRuns();
     await controller.loadResult('child-a');
-    assert.equal(controller.getSnapshot().runs[0].businessStatus, 'running');
+    assert.equal(controller.getSnapshot().runs[0].businessStatus, 'completed');
+    assert.equal(withLabel(render(), '上次读取的结果'), undefined);
+    const before = resultBody();
+    const details = Array.from(before.children, (node, index) => node?.type === 'details' ? index : -1).filter(index => index >= 0);
+    assert.equal(details.length, 2, 'evidence and native stop render as disclosures');
+    readGate = deferred();
+    const reread = controller.loadResult('child-a');
+    const during = resultBody();
+    readGate.resolve();
+    readGate = undefined;
+    await reread;
+    const after = resultBody();
+    assert.equal(controller.getSnapshot().result.resultRevision, 'old');
+    assert.equal(during.props?.['aria-label'], t('previousResult'));
+    for (const body of [during, after]) {
+      assert.equal(body.type, before.type, 'rereading the same result keeps the disclosure parent mounted');
+      assert.equal(body.props?.key, before.props?.key);
+      for (const index of details) {
+        assert.equal(body.children[index]?.type, 'details');
+        assert.equal(body.children[index].children[0].children[0], before.children[index].children[0].children[0]);
+      }
+    }
     revision = 'new';
     const stale = await controller.loadResult('child-a', true);
     assert.equal(stale.error.code, 'AGENTDECK_RESULT_CHANGED');
@@ -454,11 +523,24 @@ test('a stale result page preserves loaded text and a first-page reload replaces
     assert.equal(controller.getSnapshot().resultStale, true);
     assert.equal(controller.getSnapshot().runs[0].businessStatus, undefined);
     assert.equal(controller.getSnapshot().runs[0].businessStatusCheckedAt, undefined);
+    const prior = withLabel(render(), '上次读取的结果');
+    assert.ok(prior, 'retained result has a named section');
+    const priorElements = [...elements(prior)];
+    assert.ok(priorElements.some(node => node.type === 'h4' && node.children.includes('上次读取的结果')));
+    assert.ok(withLabel(priorElements, t('resultFacts')), 'both outcome facts belong to the previous result');
+    assert.ok(priorElements.some(node => node.type === 'pre' && node.children.includes('old')));
+    assert.ok(priorElements.some(node => node.type === 'pre' && node.children.includes(JSON.stringify({ kind: 'completed' }, null, 2))));
+    assert.ok(!priorElements.some(node => node.type === 'button' && node.children.includes(t('loadMore'))));
     await controller.loadResult('child-a');
     assert.equal(controller.getSnapshot().result.rawText, 'new');
     assert.equal(controller.getSnapshot().resultStale, false);
     assert.ok(controller.getSnapshot().runs[0].businessStatusCheckedAt);
     assert.equal(controller.getSnapshot().errors.result, null);
+    const latest = render();
+    assert.equal(withLabel(latest, '上次读取的结果'), undefined);
+    assert.ok(latest.some(node => node.type === 'dd' && node.children.includes('受阻')));
+    assert.ok(latest.some(node => node.type === 'p' && String(node.children[0]).startsWith('读取于 ')));
+    assert.equal(plugin.dictionaries.en.checkedAt, 'Read at {time}');
   } finally { controller.dispose(); }
 });
 

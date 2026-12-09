@@ -4,7 +4,7 @@ import { preflightMigration } from '../lib/migration.js';
 import { historicalHostFamily, hostCompatibility } from '../lib/host/compatibility.js';
 import { directoryHistory } from '../lib/host/workspace.js';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { bounded, createNativeHarness, ROUTE } from '../scripts/probe-native.mjs';
+import { bounded, createNativeHarness, persistFixtureFork, ROUTE } from '../scripts/probe-native.mjs';
 import { fixture as hostFixture, start, success } from '../scripts/fixture-host.mjs';
 
 function fixture() {
@@ -107,12 +107,7 @@ test('preflight accepts an ordinary child completion durably admitted by the nat
     assert.equal(f.rows.work.length, 0);
     const persistence = host.ctx.get('sessionPersistence');
     await persistence.flush();
-    const fork = host.ctx.get('sessions').fork(host.h.parent.session, undefined, forkId);
-    const writer = await persistence.create(fork.header, {
-      inheritedEventCount: fork.inheritedEventCount,
-      parentSource: { sessionId: parentId, endSeq: fork.inheritedEventCount, events: fork.snapshotEvents() },
-    });
-    await writer.close();
+    await persistFixtureFork(host.ctx, host.h.parent.session, forkId);
     f.sessions.clear();
     for (const id of [parentId, run.childId, forkId]) {
       const handle = await persistence.open(id, 'read');

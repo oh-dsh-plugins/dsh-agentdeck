@@ -4,7 +4,7 @@ Bug reports, focused fixes and documentation improvements are welcome. Open an i
 
 ## Development
 
-Use a POSIX development environment with exact official DSH `0.2.3-alpha.3` and Node.js `>=24.22.3`, also satisfying DSH's own engine range. Earlier Session formats are supported for migration checks. See the [migration guide](docs/migration.md).
+Use a POSIX development environment with official DSH `0.2.3-alpha.3` or `0.2.3-alpha.4` and Node.js `>=24.22.3`, also satisfying DSH's own engine range. Earlier Session formats are supported for migration checks. See the [migration guide](docs/migration.md).
 
 ```sh
 npm ci --ignore-scripts

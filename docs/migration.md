@@ -1,10 +1,14 @@
-# Migration to DSH 0.2.3-alpha.3
+# DSH compatibility and profile migration
 
-The current source targets exactly the official, unmodified DSH `0.2.3-alpha.3`. RC.1–RC.5 and Alpha.2 remain historical data formats, not supported runtimes. This source change does not upgrade a running DSH installation or profile.
+The current source targets official, unmodified DSH `0.2.3-alpha.3` and `0.2.3-alpha.4`. RC.1–RC.5 and Alpha.2 remain historical data formats. The historical preflight below retains its original target and evidence requirements.
 
 ## Feature boundary
 
-New tasks use native delegation. DSH's `llm-retry` applies the provider's retry policy within the same child Session before completion notification. The legacy AgentDeck `childContinuation` option defaults to `{ enabled: false, maxContinuations: 1 }`. A saved explicit `enabled: true` still asks for the legacy settlement and text-mutation contracts. Stock Alpha.3 refuses those starts with `AGENTDECK_CONTINUATION_DEPENDENCY`. Existing enrollment records and their migration restrictions still apply.
+New tasks use native delegation. DSH's `llm-retry` applies the provider's retry policy within the same child Session before completion notification. The legacy AgentDeck `childContinuation` option defaults to `{ enabled: false, maxContinuations: 1 }`. A saved explicit `enabled: true` still asks for the legacy settlement and text-mutation contracts. Both stock hosts refuse those starts with `AGENTDECK_CONTINUATION_DEPENDENCY`. Existing enrollment records and their migration restrictions still apply.
+
+## Forward reopen from Alpha.3 to Alpha.4
+
+Use the same AgentDeck archive on both hosts. Stop the Alpha.3 host, preserve the source data, and test the copy before adopting it. The SQLite provider records the absolute database path in its Session markers. Use an isolated test layout that preserves this path across the two process runs, with `recovery: report` for the target open. The release gate exercises both official Session persistence backends and validates a manual continuation of the original child.
 
 ## Before opening historical data
 

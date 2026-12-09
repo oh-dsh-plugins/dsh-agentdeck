@@ -4,6 +4,7 @@ import { activationSession, NativeSessionQueries } from '../lib/host/sessions.js
 import { modelView, liveRoutes, routeAuthorization } from '../lib/host/models.js';
 import { readRunResult } from '../lib/host/results.js';
 import { hostCompatibility, supportedHosts } from '../lib/host/compatibility.js';
+import { nativeCallParent } from '../lib/host/native.js';
 import { readFile } from 'node:fs/promises';
 
 test('the runtime adapter and install manifest admit the same exact DSH releases', async () => {
@@ -13,9 +14,20 @@ test('the runtime adapter and install manifest admit the same exact DSH releases
   for (const [name, range] of Object.entries(manifest.peerDependencies)) {
     if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, manifest.engines.dsh);
   }
-  for (const version of ['0.2.2', '0.2.3-alpha.1', '0.2.3-alpha.999', '1.0.0', 'constructor']) {
+  for (const version of declared) assert.deepEqual(hostCompatibility(version), { version, family: 'live-policy' });
+  for (const version of ['0.2.2', '0.2.3-alpha.1', '0.2.3-alpha.5', '0.2.3-alpha.999', '1.0.0', 'constructor']) {
     assert.throws(() => hostCompatibility(version), /AGENTDECK_UNSUPPORTED_DSH/);
   }
+});
+
+test('the native parent argument preserves the original correlation token and target', () => {
+  const token = Object.freeze({});
+  const environment = Object.freeze({ id: 'example', cwd: '/workspace' });
+  assert.equal(nativeCallParent('0.2.3-alpha.3', { token }), token);
+  assert.deepEqual(nativeCallParent('0.2.3-alpha.4', { token }), { token, environment: undefined });
+  const parent = nativeCallParent('0.2.3-alpha.4', { token, environment });
+  assert.equal(parent.token, token);
+  assert.equal(parent.environment, environment);
 });
 
 const signal = new AbortController().signal;
