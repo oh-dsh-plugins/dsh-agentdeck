@@ -60,11 +60,11 @@ export async function readRunResult(queries: ResultQueries, run: RunRecord, offs
   const report = parsed.value;
   const validStatus = parsed.valid;
   const terminal = record(nativeStop) ? nativeStop.kind : undefined;
-  const known = terminal === 'completed' || terminal === 'error' || terminal === 'aborted' || terminal === 'interrupted' || terminal === 'max-tokens';
+  const known = terminal === 'completed' || terminal === 'error' || terminal === 'aborted' || terminal === 'interrupted' || terminal === 'max-tokens' || terminal === 'blocked';
   const unknown = ended && !known;
-  const status = !ended ? (turnIdentity || queries.status(run.childId) === 'running' ? 'running' : 'pending')
+  const status = !ended ? (queries.status(run.childId) === 'running' ? 'running' : turnIdentity ? 'end-unconfirmed' : 'pending')
     : terminal === 'aborted' || terminal === 'interrupted' ? 'cancelled' : terminal === 'max-tokens' ? 'partial'
-    : terminal === 'error' ? 'failed' : unknown || !validStatus ? 'finished-unverified' : report!.status;
+    : terminal === 'blocked' ? 'blocked' : terminal === 'error' ? 'failed' : unknown || !validStatus ? 'finished-unverified' : report!.status;
   const diagnostics = unknown ? ['Native terminal outcome is unsupported; inspect nativeStop and evidence before accepting completion.'] : [];
   // Usage counters do not change report pagination identity.
   const resultRevision = createHash('sha256').update(JSON.stringify([
@@ -113,7 +113,10 @@ export async function readRunResult(queries: ResultQueries, run: RunRecord, offs
     childId: run.childId, status, summary: (typeof report?.summary === 'string' ? report.summary : finalText).slice(0, Math.min(2000, budget)),
     ...details, limitations: [...details.limitations, ...diagnostics], diagnostics, resultRevision, ...page(rawText),
     ...(provisionalText ? { provisionalText } : {}), ...(nativeStopTruncated ? { nativeStopTruncated } : {}),
-    report: { format: parsed.format, valid: parsed.valid, reason: parsed.reason },
+    report: {
+      format: parsed.format, valid: parsed.valid, reason: parsed.reason,
+      ...(ended && validStatus && report ? { status: report.status, hasEvidence: preview.evidence.length > 0 } : {}),
+    },
     nativeOutcome: known ? terminal : ended ? 'unknown' : null,
     usage: Object.values(usage).some(value => value !== null) ? usage : null, nativeStop: stop,
   };

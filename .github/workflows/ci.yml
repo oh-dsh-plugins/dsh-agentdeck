@@ -46,7 +46,7 @@ jobs:
         run: npm run check:pack
       - name: Pack one compatibility candidate
         run: mkdir -p artifacts && npm pack --ignore-scripts --pack-destination artifacts
-      - name: Check host compatibility and report unsupported versions
+      - name: Check the same archive on Alpha.3 and Alpha.4
         run: npm run test:compatibility
       - name: Preserve compatibility results and logs
         if: always()

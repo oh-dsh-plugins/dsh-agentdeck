@@ -24,7 +24,7 @@ test('versioned report accepts a required human prefix and preserves evidence ob
   const source = 'STATUS: DONE\n\n已完成检查。\n\n' + block(report) + '\n';
   const result = await readRunResult(query([start(1), text(source), end('completed')]), run);
   assert.equal(result.status, 'completed');
-  assert.deepEqual(result.report, { format: 'agentdeck-result-v1', valid: true, reason: 'valid' });
+  assert.deepEqual(result.report, { format: 'agentdeck-result-v1', valid: true, reason: 'valid', status: 'completed', hasEvidence: true });
   assert.equal(result.nativeOutcome, 'completed');
   assert.deepEqual(result.coverage, { files: 2 });
   assert.equal(result.rawText, source);
@@ -95,13 +95,15 @@ test('ordinary code fences do not contribute a STATUS example or duplicate repor
   assert.equal(parseCompletionReport(source).valid, true);
 });
 
-for (const [native, expected] of [['error', 'failed'], ['max-tokens', 'partial'], ['aborted', 'cancelled'], ['interrupted', 'cancelled'], ['new-kind', 'finished-unverified']]) {
+for (const [native, expected] of [['error', 'failed'], ['blocked', 'blocked'], ['max-tokens', 'partial'], ['aborted', 'cancelled'], ['interrupted', 'cancelled'], ['new-kind', 'finished-unverified']]) {
   test('native terminal dominates a valid v1 self-report: ' + native, async () => {
     const result = await readRunResult(query([start(1), text(block()), end(native)]), run);
     assert.equal(result.status, expected);
     assert.equal(result.report.valid, true);
+    assert.equal(result.report.status, 'completed');
     assert.equal(result.nativeOutcome, native === 'new-kind' ? 'unknown' : native);
     assert.equal(result.nativeStop.kind, native, 'the exact saved kind remains available');
+    assert.equal(result.diagnostics.length, native === 'new-kind' ? 1 : 0);
   });
 }
 
@@ -129,7 +131,8 @@ test('oversized unknown native kinds stay bounded while exact stop data remains 
 test('prior turns, tool drafts and idle status cannot publish a completed v1 result', async () => {
   const previous = [start(1), text(block()), end('completed')];
   const fresh = await readRunResult(query([...previous, start(2)]), run);
-  assert.equal(fresh.status, 'running');
+  assert.equal(fresh.status, 'end-unconfirmed');
+  assert.equal(fresh.nativeOutcome, null);
   assert.equal(fresh.report.valid, false);
   const draft = text(block());
   draft.data.message.content.push({ type: 'tool-call', name: 'read' });
@@ -138,7 +141,40 @@ test('prior turns, tool drafts and idle status cannot publish a completed v1 res
   assert.equal(failed.provisionalText, true);
   assert.equal(failed.rawText, block());
   const idle = await readRunResult(query([text(block())]), run);
-  assert.notEqual(idle.status, 'completed');
+  assert.equal(idle.status, 'pending');
+});
+
+test('an unmatched start requires live activity to show running', async () => {
+  const events = [start(1), text('x'.repeat(300))];
+  const active = { ...query(events), status: () => 'running' };
+  const running = await readRunResult(active, run, 0, 30);
+  assert.equal(running.status, 'running');
+  for (const status of ['idle', undefined]) {
+    const inactive = { ...query(events), status: () => status };
+    const reopened = await readRunResult(inactive, run, 0, 30);
+    assert.equal(reopened.status, 'end-unconfirmed');
+    assert.equal(reopened.nativeStop, null);
+    await assert.rejects(readRunResult(inactive, run, running.nextOffset, 30, running.resultRevision), /revision/);
+  }
+  assert.equal((await readRunResult({ ...query([]), status: () => 'running' }, run)).status, 'running');
+});
+
+test('self-reported status and evidence presence are independent of native outcome and preview size', async () => {
+  for (const source of ['{"status":"completed","rows":0}', block({ ...report, evidence: [] })]) {
+    const result = await readRunResult(query([start(1), text(source), end('completed')]), run);
+    assert.equal(result.status, 'completed');
+    assert.equal(result.report.status, 'completed');
+    assert.equal(result.report.hasEvidence, false);
+    assert.equal(result.rawText, source);
+  }
+  const source = block({ ...report, evidence: ['x'.repeat(500)] });
+  const result = await readRunResult(query([start(1), text(source), end('error')]), run, 0, 30);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.report.status, 'completed');
+  assert.equal(result.report.hasEvidence, true);
+  assert.deepEqual(result.evidence, []);
+  const active = await readRunResult({ ...query([start(1), text(source)]), status: () => 'running' }, run);
+  assert.equal(active.report.status, undefined);
 });
 
 test('versioned reports keep whole original text and revision-bound pagination', async () => {

@@ -1,5 +1,5 @@
 // One public dependency list for development linking and exact-host fixtures.
-export function hostPackages(manifest) {
+export function hostPackages(manifest, version) {
   return [...new Set([
   ...Object.keys(manifest.peerDependencies ?? {}),
   '@deepseek-ai/dsh-api-remotes',
@@ -9,6 +9,12 @@ export function hostPackages(manifest) {
   '@deepseek-ai/dsh-working-directory',
   '@deepseek-ai/dsh-fs-local',
   '@deepseek-ai/dsh-session-persistence-jsonl',
+  '@deepseek-ai/dsh-session-persistence-sqlite',
+  ...(version === '0.2.3-alpha.4' ? [
+    '@deepseek-ai/dsh-session-store',
+    '@deepseek-ai/dsh-session-data',
+    '@deepseek-ai/dsh-session-data-persisted',
+  ] : []),
   '@deepseek-ai/dsh-subagent-spawn-in-process',
   '@deepseek-ai/dsh-tool-registry-native',
   '@deepseek-ai/dsh-tool-registry-ptc',

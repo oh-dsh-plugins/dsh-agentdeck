@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prepare one task-owned stock Alpha.3 SDK closure; never modify a running profile.
+// Prepare one task-owned stock SDK closure for the selected DSH release.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -9,12 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { hostPackages } from './host-packages.mjs';
 
-export const targetVersion = '0.2.3-alpha.3';
 const exec = promisify(execFile);
 const project = fileURLToPath(new URL('../', import.meta.url));
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
-export async function prepareAlpha3Host(output) {
+export async function prepareStockHost(output, targetVersion) {
+  const delivery = await json(join(project, 'package.json'));
+  assert.ok(delivery.engines.dsh.split(/\s*\|\|\s*/).includes(targetVersion), `Unsupported stock host: ${targetVersion}`);
   assert.ok(isAbsolute(output), 'Use an absolute task-owned host directory.');
   const root = resolve(output);
   await mkdir(root, { recursive: true });
@@ -37,15 +38,14 @@ export async function prepareAlpha3Host(output) {
   const cli = await response.json();
   assert.equal(cli.name, '@deepseek-ai/dsh');
   assert.equal(cli.version, targetVersion);
-  const delivery = await json(join(project, 'package.json'));
   const dependencies = { ...cli.dependencies, ...cli.devDependencies, '@deepseek-ai/dsh': targetVersion };
-  for (const original of hostPackages(delivery)) {
+  for (const original of hostPackages(delivery, targetVersion)) {
     const name = original === '@deepseek-ai/dsh-tool-executor-native' ? '@deepseek-ai/dsh-tool-registry-native' : original;
     if (name.startsWith('@deepseek-ai/dsh-')) dependencies[name] = targetVersion;
   }
   dependencies['@deepseek-ai/dsh-tool-registry-ptc'] = targetVersion;
   const manifestPath = join(root, 'package.json');
-  const manifest = { name: 'agentdeck-isolated-alpha3-host', private: true, type: 'module', dependencies };
+  const manifest = { name: 'agentdeck-isolated-stock-host', private: true, type: 'module', dependencies };
   const env = { ...process.env, PATH: dirname(process.execPath) + delimiter + process.env.PATH,
     npm_config_cache: join(root, '.npm-cache') };
   for (const key of Object.keys(env)) {
@@ -112,6 +112,6 @@ export async function prepareAlpha3Host(output) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert.ok(process.argv[2], 'Usage: node scripts/prepare-alpha3-host.mjs /absolute/new-host');
-  await prepareAlpha3Host(process.argv[2]);
+  assert.ok(process.argv[2], 'Usage: node scripts/prepare-alpha3-host.mjs /absolute/new-host [version]');
+  await prepareStockHost(process.argv[2], process.argv[3] ?? '0.2.3-alpha.3');
 }

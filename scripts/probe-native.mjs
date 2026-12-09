@@ -20,7 +20,6 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop';
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local';
 import LlmRuntime, { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm';
 import { createScope, scopeParentOf } from '@deepseek-ai/dsh-scope';
-import SessionStore from '@deepseek-ai/dsh-session';
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl';
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query';
@@ -39,7 +38,27 @@ import nativeToolsPackage from '@deepseek-ai/dsh-tools/package.json' with { type
 import { NativeToolRegistry, ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline';
 import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory';
 
-assert.equal(nativeToolsPackage.version, '0.2.3-alpha.3', 'This fixture requires the stock Alpha.3 SDK.');
+assert.ok(['0.2.3-alpha.3', '0.2.3-alpha.4'].includes(nativeToolsPackage.version), 'This fixture requires a supported stock SDK.');
+const useSessionData = nativeToolsPackage.version === '0.2.3-alpha.4';
+const { default: SessionStore } = useSessionData
+  ? await import('@deepseek-ai/dsh-session-store')
+  : await import('@deepseek-ai/dsh-session');
+
+export async function persistFixtureFork(ctx, source, id) {
+  if (useSessionData) {
+    const last = source.snapshotEvents().at(-1);
+    assert.ok(last, 'Fixture parent must have a persisted fork boundary');
+    const data = await source.readonlyView().fork(id, { at: last.seq });
+    try { await data.flush(); } finally { await data.close(); }
+    return;
+  }
+  const fork = ctx.get('sessions').fork(source, undefined, id);
+  const writer = await ctx.get('sessionPersistence').create(fork.header, {
+    inheritedEventCount: fork.inheritedEventCount,
+    parentSource: { sessionId: source.id, endSeq: fork.inheritedEventCount, events: fork.snapshotEvents() },
+  });
+  await writer.close();
+}
 export const liveHost = true;
 export const PRIVATE_TOOL = 'agentdeck_native_private_probe';
 export const ROUTE = { provider: 'agentdeck-local-proof', model: 'parent' };
@@ -142,10 +161,12 @@ export class LocalProofAdapter extends LlmAdapter {
 
 /** Real native services; task-owned temporary JSONL data is removed on close. */
 export async function createNativeHarness({ policy, toolOptions = {}, holdChild = false, directory, resumeSessionId,
-  parentSessionId = 'native-proof-parent', beforeActivation, parentToolRoot = 'native', retryPolicy } = {}) {
+  parentSessionId = 'native-proof-parent', beforeActivation, parentToolRoot = 'native', retryPolicy,
+  persistence = 'jsonl', workingDirectory } = {}) {
   if (process.env.AGENTDECK_EXPECT_DSH_VERSION) assert.equal(nativeToolsPackage.version, process.env.AGENTDECK_EXPECT_DSH_VERSION, 'The fixture must resolve the selected isolated host');
   const tempParent = await realpath(tmpdir());
   const storageRoot = directory ? await realpath(directory) : await mkdtemp(join(tempParent, 'agentdeck-native-proof-'));
+  const cwd = workingDirectory ? await realpath(workingDirectory) : storageRoot;
   const root = new Context();
   const adapter = new LocalProofAdapter();
   adapter.retryPolicy = retryPolicy;
@@ -192,8 +213,8 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
     await root.plugin(SessionStore);
     await root.plugin(SessionProjectionRegistry);
     await root.plugin(SystemPrompt, { includeRuntimeContext: false });
-    await root.plugin(LocalFileSystem, { cwd: storageRoot });
-    await root.plugin(WorkingDirectoryService, { defaultDirectory: storageRoot });
+    await root.plugin(LocalFileSystem, { cwd });
+    await root.plugin(WorkingDirectoryService, { defaultDirectory: cwd });
     await root.plugin(LlmRuntime);
     await root.plugin(ToolsService);
     await root.plugin(NativeExecutor);
@@ -203,7 +224,18 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
       await root.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: storageRoot });
       await root.plugin(NodePtcRuntime);
     }
-    await root.plugin(JsonlPersistence, { root: join(storageRoot, 'sessions'), compression: 'none' });
+    const persistenceConfig = { root: join(storageRoot, 'sessions'), compression: 'none' };
+    if (persistence === 'sqlite') {
+      const SqlitePersistence = await import('@deepseek-ai/dsh-session-persistence-sqlite');
+      await root.plugin(SqlitePersistence, { ...persistenceConfig, recovery: 'report', coldAfterDays: 0 });
+    } else {
+      assert.equal(persistence, 'jsonl');
+      await root.plugin(JsonlPersistence, persistenceConfig);
+    }
+    if (useSessionData) {
+      const { default: PersistedSessionData } = await import('@deepseek-ai/dsh-session-data-persisted');
+      await root.plugin(PersistedSessionData);
+    }
     await root.plugin(ExactReadQuery);
     await root.plugin(AgentRegistry);
     await root.plugin(AgentLoop);
@@ -254,7 +286,7 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
     });
     parentHandle = resumeSessionId ? await ctx.agents.resume({ resumeSessionId, agentOptions: { ...ROUTE, reasoningEffort: 'low' } }) : await ctx.agents.create({
       sessionId: parentSessionId,
-      meta: { cwd: storageRoot },
+      meta: { cwd },
       agentOptions: { ...ROUTE, reasoningEffort: 'low' },
       setup: (_agentCtx, agent) => {
         if (!liveHost && policy) agent.session.append('subagent/model-selection-policy', { allowedModels: policy });

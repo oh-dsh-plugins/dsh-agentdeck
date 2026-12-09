@@ -74,7 +74,7 @@ export class AgentDeckController {
   constructor(readonly ctx: HostContext, readonly store: AgentDeckStore, readonly config: AgentDeckConfig = {}, ports?: { tasks: TaskCommands; sessions: SessionQueries; models: ModelQueries },
     private readonly compatibility = hostCompatibility()) {
     this.configuration = new RoleCatalogs(ctx, () => store.overrides(), config.customAgentDirs ?? [], config.projectConfigDirectory ?? '.dsh/agentdeck');
-    this.native = ports?.tasks ?? new NativeDelegator(ctx);
+    this.native = ports?.tasks ?? new NativeDelegator(ctx, compatibility.version);
     this.sessions = ports?.sessions ?? new NativeSessionQueries(ctx, compatibility.version);
     this.modelQueries = ports?.models ?? createModelQueries(ctx, compatibility.family);
     this.presets = new SnapshotPresets(ctx);
@@ -500,8 +500,9 @@ export class AgentDeckController {
     signal.throwIfAborted();
     const result = await readRunResult(this.sessions, run, request.offset ?? 0, request.limit ?? 12_000, request.resultRevision, signal, request.section);
     const logical = this.store.getContinuation(run.id);
-    const logicalStatus = logical && !['settled', 'cancelled'].includes(logical.phase)
-      ? logical.phase === 'finalizing' ? 'settling' : ['reserved', 'continuing'].includes(logical.phase) ? 'recovering' : 'running' : undefined;
+    // A persisted running phase records ownership. The native query owns liveness.
+    const logicalStatus = logical?.phase === 'finalizing' ? 'settling'
+      : logical?.phase === 'reserved' || logical?.phase === 'continuing' ? 'recovering' : undefined;
     return { ...result, ...(logicalStatus ? { status: logicalStatus } : {}), childContinuation: this.continuation.view(run.id), executionPolicy: executionPolicy(snapshot), diagnostics: [...diagnostics, ...(Array.isArray(result.diagnostics) ? result.diagnostics : [])] };
   }
   private async reconcile(run: RunRecord, signal?: AbortSignal, ownsStart = false): Promise<RunRecord> {

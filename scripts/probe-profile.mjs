@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [hostPath, profile, patch, archive, sha256, expectedVersion] = process.argv.slice(2);
+const [hostPath, profile, patch, archive, sha256, expectedVersion, harness] = process.argv.slice(2);
 const host = await realpath(hostPath);
 const nativeRequire = createRequire(join(host, 'package.json'));
 const nativeImport = name => import(pathToFileURL(nativeRequire.resolve(name)).href);
@@ -53,7 +53,44 @@ try {
   }
   const { getDshRuntimeVersion } = await nativeImport('@deepseek-ai/dsh-app-boot');
   assert.equal(getDshRuntimeVersion(), expectedVersion);
-  console.log(JSON.stringify({ profile, version: expectedVersion, sha256, active: true }));
+  const proof = {};
+  if (harness) {
+    const { peerDependencies } = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
+    for (const name of Object.keys(peerDependencies)) {
+      const specifier = name + '/package.json';
+      assert.equal(await realpath(installedRequire.resolve(specifier)), await realpath(nativeRequire.resolve(specifier)),
+        `Installed bundle must use the host's ${name}`);
+    }
+    const { bounded, CHILD_TEXT, LocalProofAdapter, noticeMessages, ROUTE } = await import(pathToFileURL(harness).href);
+    const events = [];
+    const starts = [];
+    const owner = boot.ctx;
+    owner.on('session/event', (session, event) => events.push({ session, event }));
+    owner.on('subagent/start', info => starts.push(info));
+    owner.llm.registerAdapter([ROUTE.provider], new LocalProofAdapter());
+    await owner.agentPresets.register({ id: 'fixture-standard', name: 'Installed proof parent', plugins: [] });
+    const { agent: parent } = await owner.agents.create({
+      sessionId: 'native-proof-parent', meta: { cwd: process.cwd() }, agentOptions: ROUTE,
+    });
+    const batch = await bounded(owner.tools.execute({
+      calls: [{ type: 'tool-call', id: 'installed-proof', name: 'scene_agent_start', arguments: JSON.stringify({
+        role: 'general', prompt: 'Report completion of the isolated installed-profile check.',
+      }) }], agent: parent, signal: new AbortController().signal,
+    }), 'installed profile native delegation', 15_000);
+    assert.equal(batch.results.length, 1);
+    const { result } = batch.results[0];
+    assert.equal(result.isError, false, JSON.stringify(result));
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].id, result.value.childId);
+    await bounded(owner.subagents.waitForTreeWork(parent), 'installed profile child completion');
+    await bounded(parent.whenIdle(), 'installed profile parent notice');
+    const notices = noticeMessages({ parent, events });
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].source.senderSessionId, result.value.childId);
+    assert.ok(notices[0].content.some(block => block.type === 'text' && block.text === CHILD_TEXT));
+    Object.assign(proof, { sdkIdentity: 'shared', acceptedChildren: starts.length, completionNotices: notices.length });
+  }
+  console.log(JSON.stringify({ profile, version: expectedVersion, sha256, active: true, ...proof }));
 } finally {
   await boot.ctx.fiber.dispose();
 }

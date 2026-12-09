@@ -1209,18 +1209,27 @@ window.__ModuleLoader__.load({
           h('option', { value: '' }, empty), value && !sessions.some(item => item.id === value) && h('option', { value }, value),
           sessions.map(item => h('option', { key: item.id, value: item.id }, item.title || item.id))), h('p', { className: 'ad-help' }, help)));
     }
-    function ResultFacts({ result, t }) {
+    function resultFactRows(result, t) {
       const report = result.report;
-      const policy = result.executionPolicy;
       const translated = (prefix, value) => dictionaries.en[prefix + value] ? t(prefix + value) : value || t('unknown');
+      return [
+        [t('nativeOutcome'), enumText(result.nativeOutcome, t)],
+        [t('selfReportedOutcome'), enumText(report?.status, t)],
+        [t('reportFormat'), translated('report.format.', report?.format)],
+        [t('reportValidation'), report ? t(report.valid === true ? 'reportParsed' : 'reportUnparsed') : t('unknown')],
+        [t('reportReason'), translated('report.reason.', report?.reason)],
+        ...(report?.hasEvidence === false ? [[t('evidence'), t('reportEvidenceMissing')]] : []),
+        [t('policyVersion'), result.executionPolicy?.version ?? t('unknown')],
+      ];
+    }
+    function candidateSourceText(decision, t) {
+      const key = 'candidateSource.' + decision?.source;
+      return Object.hasOwn(dictionaries.en, key) ? t(key) : null;
+    }
+    function ResultFacts({ result, t }) {
+      const policy = result.executionPolicy;
       return h('section', { className: 'ad-section', 'aria-label': t('resultFacts') },
-        h(Stats, { rows: [
-          [t('nativeOutcome'), enumText(result.nativeOutcome, t)],
-          [t('reportFormat'), translated('report.format.', report?.format)],
-          [t('reportValidation'), report ? t(report.valid === true ? 'reportParsed' : 'reportUnparsed') : t('unknown')],
-          [t('reportReason'), translated('report.reason.', report?.reason)],
-          [t('policyVersion'), policy?.version ?? t('unknown')],
-        ] }),
+        h(Stats, { rows: resultFactRows(result, t) }),
         h('p', { className: 'ad-help' }, t('reportSelfReportedHint')),
         h('p', { className: 'ad-help' }, t(policy?.version === 1 ? 'policyLegacyHint' : policy?.version === 2 ? 'policyNativeHint' : 'policyUnknownHint')),
         policy?.version === 1 && h(CodeDetail, { title: t('legacyLimits'), value: policy.limits }));
@@ -1240,6 +1249,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ad-run-meta' }, h('span', null, t('revision') + ': ' + run.revision.slice(0, 12)), h('time', { dateTime: run.createdAt }, t('created') + ': ' + formatDate(run.createdAt, locale.getSnapshot().active))),
           run.businessStatusCheckedAt && h('p', { className: 'ad-help' }, t('checkedAt', { time: formatDate(run.businessStatusCheckedAt, locale.getSnapshot().active) })),
           run.model && h('p', { className: 'ad-help' }, run.model.provider + ' / ' + run.model.model + (run.model.reasoningEffort ? ' · ' + run.model.reasoningEffort : '')),
+          run.decision && h('p', { className: 'ad-help' }, candidateSourceText(run.decision, t)),
           run.error && h('p', { className: 'ad-error' }, run.error),
           h('div', { className: 'ad-run-actions' }, run.childId ? h(Button, { onClick: () => controller.loadResult(run.childId), disabled: state.busy.result && state.resultChild === run.childId }, t('results')) : h('span', { className: 'ad-help' }, t('noChild'))),
           Boolean(run.childId) && state.resultChild === run.childId && h('section', { className: 'ad-result', 'aria-label': t('result'), 'aria-busy': Boolean(state.busy.result) },
@@ -1248,16 +1258,18 @@ window.__ModuleLoader__.load({
             state.busy.result && h('p', { role: 'status' }, t('loading')),
             state.result && h(React.Fragment, null,
               h(Stats, { rows: [[t('businessStatus'), enumText(state.resultStale ? 'unverified' : state.result.status, t)], [t('nativeStatus'), enumText(run.nativeStatus, t)], [t('child'), state.result.childId], [t('parent'), run.parentId]] }),
-              h(ResultFacts, { result: state.result, t }),
-              h('section', { className: 'ad-section' }, h('h4', null, t('summary')), h('pre', null, typeof state.result.summary === 'string' ? state.result.summary : JSON.stringify(state.result.summary, null, 2))),
-              h(CodeDetail, { title: t('evidence'), value: state.result.evidence }), h(CodeDetail, { title: t('coverage'), value: state.result.coverage }), h(CodeDetail, { title: t('artifacts'), value: state.result.artifacts }), h(CodeDetail, { title: t('limitations'), value: state.result.limitations }), h(CodeDetail, { title: t('usage'), value: state.result.usage }),
-              h(CodeDetail, { title: t('nativeStop'), value: state.result.nativeStopPage?.rawText ?? state.result.nativeStop }),
-              state.result.nativeStopPage && h('p', { className: 'ad-help' }, t('resultCharacters', { loaded: state.result.nativeStopPage.rawText.length, total: state.result.nativeStopPage.totalCharacters })),
-              state.result.nativeStopTruncated && !state.resultStale && (!state.result.nativeStopPage || state.result.nativeStopPage.nextOffset !== undefined)
-                && h(Button, { disabled: state.busy.result, onClick: () => controller.loadNativeStop(run.childId) }, t(state.result.nativeStopPage ? 'loadMore' : 'loadNativeStop')),
-              h('section', { className: 'ad-section' }, h('h4', null, t('rawText')),
-                state.result.provisionalText && h('p', { className: 'ad-help' }, t('provisionalText')),
-                h('pre', null, state.result.rawText || t('resultEmpty')), h('p', { className: 'ad-help' }, t('resultCharacters', { loaded: (state.result.rawText || '').length, total: state.result.totalCharacters })), !state.resultStale && state.result.nextOffset !== undefined && h(Button, { disabled: state.busy.result, onClick: () => controller.loadResult(run.childId, true) }, t('loadMore'))))
+              h('section', state.resultStale ? { className: 'ad-section', 'aria-label': t('previousResult') } : null,
+                state.resultStale && h('h4', null, t('previousResult')),
+                h(ResultFacts, { result: state.result, t }),
+                h('section', { className: 'ad-section' }, h('h4', null, t('summary')), h('pre', null, typeof state.result.summary === 'string' ? state.result.summary : JSON.stringify(state.result.summary, null, 2))),
+                h(CodeDetail, { title: t('evidence'), value: state.result.evidence }), h(CodeDetail, { title: t('coverage'), value: state.result.coverage }), h(CodeDetail, { title: t('artifacts'), value: state.result.artifacts }), h(CodeDetail, { title: t('limitations'), value: state.result.limitations }), h(CodeDetail, { title: t('usage'), value: state.result.usage }),
+                h(CodeDetail, { title: t('nativeStop'), value: state.result.nativeStopPage?.rawText ?? state.result.nativeStop }),
+                state.result.nativeStopPage && h('p', { className: 'ad-help' }, t('resultCharacters', { loaded: state.result.nativeStopPage.rawText.length, total: state.result.nativeStopPage.totalCharacters })),
+                state.result.nativeStopTruncated && !state.resultStale && (!state.result.nativeStopPage || state.result.nativeStopPage.nextOffset !== undefined)
+                  && h(Button, { disabled: state.busy.result, onClick: () => controller.loadNativeStop(run.childId) }, t(state.result.nativeStopPage ? 'loadMore' : 'loadNativeStop')),
+                h('section', { className: 'ad-section' }, h('h4', null, t('rawText')),
+                  state.result.provisionalText && h('p', { className: 'ad-help' }, t('provisionalText')),
+                  h('pre', null, state.result.rawText || t('resultEmpty')), h('p', { className: 'ad-help' }, t('resultCharacters', { loaded: (state.result.rawText || '').length, total: state.result.totalCharacters })), !state.resultStale && state.result.nextOffset !== undefined && h(Button, { disabled: state.busy.result, onClick: () => controller.loadResult(run.childId, true) }, t('loadMore')))))
           )))
       );
     }
@@ -1440,8 +1452,8 @@ window.__ModuleLoader__.load({
     }
     return {
       inject: ['slots', 'locale', 'connection'],
-      // Pure state and serialization exports allow contract tests without a DOM or a second React runtime.
-      modelTransfer, createController, definitionText, formIssues, previewFacts, previewNeedsSession, previewDiagnostics, roleView, roleStatus, selectionOptions, dictionaries,
+      // Contract tests exercise state, view output, and serialization without a second React runtime.
+      modelTransfer, createController, definitionText, formIssues, previewFacts, previewNeedsSession, previewDiagnostics, roleView, roleStatus, selectionOptions, resultFactRows, candidateSourceText, Runs, dictionaries,
       apply(ctx) {
         const locale = ctx.get('locale');
         ctx.effect(() => locale.register(NS, 'en', dictionaries.en));

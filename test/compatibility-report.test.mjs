@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -67,16 +67,16 @@ test('capability probe reports only known missing contracts as unsupported', asy
 
 // Real report control flow with deterministic subprocess ports. This is not
 // installed-host acceptance: the separate archive gate exercises the real CLI.
-async function candidate(t, report, { regressionFailure = false, strict = false, adapted = false, behavior = [] } = {}) {
+async function candidate(t, report, { regressionFailure = false, strict = false, adapted = false, behavior = [], versions, wrongReceipt = false, aliasedRoot = false, todoFailure = false } = {}) {
   const f = await fixture(t);
-  await f.put('package.json', JSON.stringify({ name: 'compatibility-runner-fixture', version: '0.3.3', type: 'module', engines: { dsh: '0.2.3-alpha.3' } }));
+  await f.put('package.json', JSON.stringify({ name: 'compatibility-runner-fixture', version: '0.3.3', type: 'module', engines: { dsh: '0.2.3-alpha.3 || 0.2.3-alpha.4' } }));
+  await f.put('tsconfig.json', '{}');
   await f.put('artifacts/dsh-agentdeck-0.3.3.tgz', 'immutable test archive');
   await f.put('scripts/verify-compatibility.mjs', await readFile(new URL('../scripts/verify-compatibility.mjs', import.meta.url), 'utf8'));
   await f.put('scripts/prepare-alpha3-host.mjs', `
     import { mkdir, writeFile } from 'node:fs/promises';
     import { join } from 'node:path';
-    export const targetVersion = '0.2.3-alpha.3';
-    export async function prepareAlpha3Host(output) {
+    export async function prepareStockHost(output, targetVersion) {
       const host = join(output, 'node_modules/@deepseek-ai/dsh');
       await mkdir(host, {recursive:true});
       await writeFile(join(host, 'package.json'), JSON.stringify({version:targetVersion, bin:{dsh:'bin.js'}}));
@@ -92,7 +92,8 @@ async function candidate(t, report, { regressionFailure = false, strict = false,
     import { join } from 'node:path';
     const report = ${JSON.stringify(report)};
     const execute = async (command, args, options) => {
-      await appendFile('calls.jsonl', JSON.stringify({command,args,cwd:options.cwd})+'\n');
+      const version = options.env.AGENTDECK_EXPECT_DSH_VERSION;
+      await appendFile('calls.jsonl', JSON.stringify({command,args,cwd:options.cwd,version})+'\n');
       let stdout = '';
       if (command === 'npm' && args.includes('install')) {
         const candidate = join(options.cwd, 'node_modules/dsh-agentdeck');
@@ -100,14 +101,29 @@ async function candidate(t, report, { regressionFailure = false, strict = false,
         await writeFile(join(candidate, 'package.json'), '{}');
         await writeFile(join(candidate, 'payload.txt'), 'archive payload');
         await writeFile(join(options.cwd, 'package-lock.json'), JSON.stringify({packages:{'node_modules/dsh-agentdeck':{integrity:${JSON.stringify(integrity)}}}}));
+      } else if (command === process.execPath && args[0].endsWith('/scripts/probe-profile.mjs')) {
+        stdout = JSON.stringify({version, sha256: ${wrongReceipt} && version.endsWith('.4') ? 'wrong' : args[5], active:true,
+          sdkIdentity:'shared', acceptedChildren:1, completionNotices:1});
+      } else if (command === process.execPath && args[0] === 'scripts/probe-upgrade.mjs') {
+        stdout = JSON.stringify({host:version, phase:args[1], persistence:args[3], parentId:'parent', childId:'child', verified:true});
       } else if (command === process.execPath && args[0] === 'scripts/probe-continuation-contract.mjs') {
         if (!args.includes('--report')) throw new Error('Gate must request explicit capability reporting');
         if (report === 'crash') throw Object.assign(new Error('Unexpected probe crash'), {code:1,stdout:'',stderr:'module failure'});
         stdout = typeof report === 'string' ? report : JSON.stringify(report);
-      } else if (command === process.execPath && args[0] === '--test') {
-        stdout = ${JSON.stringify(behavior.map(name => `# agentdeck behavior: ${name} passed\n`).join(''))};
-        stdout += '# tests 2\n# pass ${regressionFailure ? 1 : 2}\n# fail ${regressionFailure ? 1 : 0}\n# skipped 0\n# cancelled 0\n';
-        if (${regressionFailure}) throw Object.assign(new Error('Regression failed'), {code:1,stdout,stderr:''});
+       } else if (command === process.execPath && args[0] === '--test') {
+         if (process.env.AGENTDECK_TEST_OVERLAP === '1' && version.endsWith('.3')) {
+           const overlap = cp.spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+             cwd: process.cwd(), encoding: 'utf8', timeout: 10_000,
+             env: { ...process.env, AGENTDECK_TEST_OVERLAP: '0' },
+           });
+           if (overlap.error) throw overlap.error;
+           await writeFile('overlap.json', JSON.stringify({ status: overlap.status, stderr: overlap.stderr }));
+         }
+         stdout = ${JSON.stringify(behavior.map(name => `# agentdeck behavior: ${name} passed\n`).join(''))};
+         const failed = ${regressionFailure} || process.env.AGENTDECK_TEST_FAILED_RERUN === '1' && version.endsWith('.4');
+         const todo = ${todoFailure} && version.endsWith('.4');
+         stdout += '# tests 2\n# pass ' + (failed || todo ? '1' : '2') + '\n# fail ' + (failed ? '1' : '0') + '\n# skipped 0\n# cancelled 0\n# todo ' + (todo ? '1' : '0') + '\n';
+         if (failed) throw Object.assign(new Error('Regression failed'), {code:1,stdout,stderr:''});
       } else if (command !== process.execPath) throw new Error('Unexpected command: '+command);
       return {stdout,stderr:''};
     };
@@ -115,15 +131,26 @@ async function candidate(t, report, { regressionFailure = false, strict = false,
     syncBuiltinESMExports();
   `);
   const output = join(f.root, 'gate');
-  const args = ['--import', join(f.root, 'subprocess-port.mjs'), 'scripts/verify-compatibility.mjs', '--root', output];
+  let requestedRoot = output;
+  if (aliasedRoot) {
+    const alias = join(f.root, 'alias');
+    await symlink(f.root, alias, 'dir');
+    requestedRoot = join(alias, 'gate');
+  }
+  const args = ['--import', join(f.root, 'subprocess-port.mjs'), 'scripts/verify-compatibility.mjs', '--root', requestedRoot];
   if (strict) args.push('--require-full-support');
   if (adapted) args.push('--native-prerequisites', 'not-accepted.json');
-  const result = spawnSync(process.execPath, args, { cwd: f.root, encoding: 'utf8', timeout: 20_000 });
-  assert.equal(result.error, undefined);
+  if (versions) args.push('--versions', versions);
+  const execute = (extraEnv = {}) => {
+    const result = spawnSync(process.execPath, args, { cwd: f.root, encoding: 'utf8', timeout: 20_000, env: { ...process.env, ...extraEnv } });
+    assert.equal(result.error, undefined);
+    return result;
+  };
+  const result = execute();
   let calls = [];
   try { calls = (await readFile(join(f.root, 'calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  return { ...f, output, result, calls };
+  return { ...f, output, result, calls, execute };
 }
 const supported = { status: 'supported', required: true, nativeContinuationContract: 1, textMutationEventsVersion: 1 };
 const unsupported = { status: 'unsupported', required: true, code: 'AGENTDECK_CONTINUATION_DEPENDENCY', reason: 'Missing native settlement API' };
@@ -136,7 +163,7 @@ test('stock target reports legacy capability and leaves missing native behavior 
   assert.equal(report.results[0].ordinaryRegression, 'passed');
   assert.equal(report.results[0].status, 'unverified');
   assert.deepEqual(report.results[0].legacyContinuationContract, unsupported);
-  assert.equal(f.calls.filter(call => call.args[0] === '--test').length, 1);
+  assert.equal(f.calls.filter(call => call.args[0] === '--test').length, 2);
 });
 
 for (const behavior of [[], ['native-request-retry'], ['parent-ptc']]) {
@@ -154,14 +181,62 @@ for (const behavior of [[], ['native-request-retry'], ['parent-ptc']]) {
   });
 }
 
-test('release gate accepts both successful native behaviors on the stock host', async t => {
-  const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'] });
+test('release gate requires both host results and both cold storage upgrades on one archive', async t => {
+  const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'], aliasedRoot: true });
   assert.equal(f.result.status, 0, f.result.stderr);
   const report = JSON.parse(await readFile(join(f.output, 'results.json'), 'utf8'));
   assert.equal(report.fullySupported, true);
   assert.equal(report.results[0].status, 'passed');
   assert.deepEqual(report.results[0].legacyContinuationContract, unsupported);
   assert.deepEqual(report.results[0].behavioralAcceptance, { nativeRequestRetry: 'passed', parentPtc: 'passed' });
+  assert.deepEqual(report.results.map(x => x.version), ['0.2.3-alpha.3', '0.2.3-alpha.4']);
+  assert.deepEqual(report.upgrades.map(x => x.persistence), ['jsonl', 'sqlite']);
+  for (const item of [...report.results, ...report.upgrades]) assert.equal(item.sha256, report.sha256);
+});
+
+test('a failed Alpha.4 rerun cannot leave the previous passing report at the same root', async t => {
+  const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'] });
+  assert.equal(f.result.status, 0, f.result.stderr);
+  const report = join(f.output, 'results.json');
+  assert.equal(JSON.parse(await readFile(report, 'utf8')).fullySupported, true);
+  const failed = f.execute({ AGENTDECK_TEST_FAILED_RERUN: '1' });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /0\.2\.3-alpha\.4-[^/]+\/tests\.log/);
+  await assert.rejects(readFile(report, 'utf8'), { code: 'ENOENT' });
+  const retried = f.execute();
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.equal(JSON.parse(await readFile(report, 'utf8')).fullySupported, true);
+});
+
+test('overlapping attempts cannot publish to the same compatibility root', async t => {
+  const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'], aliasedRoot: true });
+  assert.equal(f.result.status, 0, f.result.stderr);
+  const repeated = f.execute({ AGENTDECK_TEST_OVERLAP: '1' });
+  assert.equal(repeated.status, 0, repeated.stderr);
+  const overlap = JSON.parse(await readFile(join(f.root, 'overlap.json'), 'utf8'));
+  assert.equal(overlap.status, 1, overlap.stderr);
+  assert.match(overlap.stderr, /Compatibility check already holds this root/);
+  assert.equal(JSON.parse(await readFile(join(f.output, 'results.json'), 'utf8')).fullySupported, true);
+});
+
+test('a TODO regression on one SDK cannot certify full compatibility', async t => {
+  const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'], todoFailure: true });
+  assert.equal(f.result.status, 1, f.result.stderr);
+  assert.match(f.result.stderr, /Every fixture must execute and pass/);
+});
+
+test('single-host evidence is useful for debugging but cannot certify a release', async t => {
+  const options = { versions: '0.2.3-alpha.4', behavior: ['native-request-retry', 'parent-ptc'] };
+  const f = await candidate(t, unsupported, options);
+  assert.equal(f.result.status, 0, f.result.stderr);
+  const report = JSON.parse(await readFile(join(f.output, 'results.json'), 'utf8'));
+  assert.equal(report.fullDeclaredHostSet, false);
+  assert.equal(report.fullySupported, false);
+  assert.deepEqual(report.upgrades, []);
+  assert.deepEqual(report.results.map(x => x.version), ['0.2.3-alpha.4']);
+  const strict = await candidate(t, unsupported, { ...options, strict: true });
+  assert.equal(strict.result.status, 1, strict.result.stderr);
+  assert.match(strict.result.stderr, /needs every declared host/);
 });
 
 for (const [name, report, options] of [
@@ -171,9 +246,11 @@ for (const [name, report, options] of [
   ['incomplete positive report', { status: 'supported', required: true }, {}],
   ['ordinary regression failure on unsupported target', unsupported, { regressionFailure: true }],
   ['adapted host option', unsupported, { adapted: true }],
+  ['duplicate host selection', unsupported, { versions: '0.2.3-alpha.3,0.2.3-alpha.3' }],
+  ['wrong installed archive receipt', unsupported, { wrongReceipt: true }],
 ]) test('target gate fails on ' + name, async t => {
   const f = await candidate(t, report, options);
   assert.equal(f.result.status, 1, f.result.stderr);
-  if (options.adapted) assert.equal(f.calls.length, 0);
+  if (options.adapted || options.versions) assert.equal(f.calls.length, 0);
   else assert.equal(f.calls.filter(call => call.args[0] === 'scripts/probe-continuation-contract.mjs').length, 1);
 });
