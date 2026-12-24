@@ -16,7 +16,7 @@ concurrency:
 jobs:
   macos-workspace:
     name: macOS workspace contracts / DSH 0.4.0-alpha.1
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
