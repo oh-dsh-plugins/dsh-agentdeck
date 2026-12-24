@@ -4,11 +4,13 @@
 
 ## Compatibility verification
 
-The current source targets official DSH `0.2.3-alpha.3` and `0.2.3-alpha.4`, with Node `>=24.22.3` subject to DSH's own engine range. Each test uses an exact stock SDK. Historical results below retain their original scope.
+For AgentDeck `0.4.0-rc.2`, require four stock hosts, six forward pairs × two storage backends, and no skipped tests. CI also builds against `0.4.0-alpha.1` on macOS and runs the compatibility and migration contract suites. The workspace checks cover system aliases, project redirects and stale receipts after either `working-directory/change` or `workspace-root/change`. These checks do not certify live Web rendering.
+
+The current source targets official DSH `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`, with Node `>=24.22.3` subject to DSH's own engine range. Each test uses an exact stock SDK. Historical results below retain their original scope.
 
 Make `pnpm` available to the native plugin manager. The default uses native same-child request retry. The separate legacy continuation option is off by default and refuses an explicitly enabled start when the native contract is missing. See [migration eligibility and SQLite first-open requirements](migration.md).
 
-Build and pack once, then run the isolated Alpha.3 and Alpha.4 checks:
+Build and pack once, then run the isolated 0.3.0-rc.3 through rc.5 and 0.4.0-alpha.1 checks:
 
 ```sh
 npm run build
@@ -21,7 +23,7 @@ The runner checks the installed archive integrity, native entry resolution paths
 
 The runner installs the exact archive with each native DSH plugin manager and cold boots a disposable profile. It checks shared SDK identity and observes a child start with one parent completion notice in that profile. Each cell also typechecks against its own SDK, loads the public entries and runs the full regression suite. Logs and fresh cells remain under the task-owned `--root`, which defaults to `.agentdeck-dev/compatibility`. `--archive` selects the candidate. `--versions` takes comma-separated exact targets. A single-host result is partial and cannot pass the release gate.
 
-`fullySupported` requires successful same-child native request retry and parent Programmatic Tool Calling (PTC) on both hosts. It also requires separate forward cold reopens with native JSONL and SQLite, preserving the original Session IDs, snapshot, override and result and delivering the new continuation message to the original child. The `legacyContinuationContract` report covers the explicitly enabled legacy option. Module errors, malformed reports, failed tests, skips, cancellations and TODO tests fail the gate. A root accepts one check at a time. Starting a new check in that root clears the previous `results.json` and preserves the logs. Use a fresh `--root` for a parallel run or when an interrupted run leaves `.compatibility-running` behind. Release requires `fullySupported: true`. CI preserves results and logs as `dsh-compatibility-results`. Real browser rendering is checked separately.
+`fullySupported` requires successful same-child native request retry and parent Programmatic Tool Calling (PTC) on all four hosts. It also requires separate forward cold reopens for each ordered forward pair with native JSONL and SQLite, preserving the original Session IDs, snapshot, override and result and delivering the new continuation message to the original child. The `legacyContinuationContract` report covers the explicitly enabled legacy option. Module errors, malformed reports, failed tests, skips, cancellations and TODO tests fail the gate. A root accepts one check at a time. Starting a new check in that root clears the previous `results.json` and preserves the logs. Use a fresh `--root` for a parallel run or when an interrupted run leaves `.compatibility-running` behind. Release requires `fullySupported: true`. CI preserves results and logs as `dsh-compatibility-results`. Real browser rendering is checked separately.
 
 ## Recorded baseline
 
@@ -78,7 +80,7 @@ Installed-host CLI fixtures require `AGENTDECK_NATIVE_HOST_ROOT`, `AGENTDECK_NAT
 
 ### Installed six-host baseline and upgrade gates
 
-The historical 0.3.2 runner accepted the same verified prerequisite descriptors. Run this archived command from the 0.3.2 source checkout. The current runner supports the stock Alpha.3 and Alpha.4 matrix described above.
+The historical 0.3.2 runner accepted the same verified prerequisite descriptors. Run this archived command from the 0.3.2 source checkout. The current runner supports the stock 0.3.0-rc.3 through rc.5 and 0.4.0-alpha.1 matrix described above.
 
 ```sh
 node scripts/verify-compatibility.mjs \

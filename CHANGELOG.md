@@ -2,6 +2,18 @@
 
 Notable source changes are recorded here. Version numbers identify the project source; they do not imply an npm publication or a GitHub Release.
 
+## 0.4.0-rc.2 — DSH 0.3 / 0.4 release candidate
+
+- **Breaking:** the host must be DSH `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` or `0.4.0-alpha.1`. On 0.2.x keep the matching plugin. No final 0.3.0 or 0.4.0 is implied.
+- Preserve historical receipts and snapshots; reject Alpha.4 to Alpha.3 downgrades before reading storage. Remove obsolete workspace capture controls.
+- On DSH 0.4.0-alpha.1 use a canonical project root. Allow matching macOS system aliases but refuse redirected project links. Both workspace event formats invalidate stale receipts.
+- Require the strict four-host matrix in CI and release checks. Add a separate macOS workspace job. This candidate supersedes local rc.1 builds.
+
+## 0.4.0-rc.1 — local builds only
+
+- Use one native token/host caller contract. Retire 0.2 runtime support without rewriting saved snapshots.
+- Require all twelve forward JSONL and SQLite reopen checks on one archive. Final DSH `0.3.0` is pending verification.
+
 ## 0.3.5 — DSH Alpha.4 compatibility and clearer task results
 
 - Adapt the native tool caller context for DSH `0.2.3-alpha.4` alongside `0.2.3-alpha.3`.

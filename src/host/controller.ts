@@ -24,7 +24,7 @@ import { object, requiredString, optionalString, messageOf, jsonClone } from './
 import type { HostContext, RuntimeAgent, RoleSnapshot, RunRecord, JsonObject, EffectiveSelection } from './types.js';
 import { RoleCatalogs, assertNoRoleLoss, assertReadable } from './configuration.js';
 import { delegationWorkspace, hostCompatibility } from './compatibility.js';
-import { captureWorkspaceCuts, checkProjectedWorkspace, migratedWorkspace, verifyWorkspaceDirectory } from './workspace.js';
+import { checkProjectedWorkspace, migratedWorkspace, verifyWorkspaceDirectory } from './workspace.js';
 import { ContinuationOwner } from './continuation-owner.js';
 import type { ChildContinuationPolicy } from './continuation.js';
 
@@ -74,9 +74,9 @@ export class AgentDeckController {
   constructor(readonly ctx: HostContext, readonly store: AgentDeckStore, readonly config: AgentDeckConfig = {}, ports?: { tasks: TaskCommands; sessions: SessionQueries; models: ModelQueries },
     private readonly compatibility = hostCompatibility()) {
     this.configuration = new RoleCatalogs(ctx, () => store.overrides(), config.customAgentDirs ?? [], config.projectConfigDirectory ?? '.dsh/agentdeck');
-    this.native = ports?.tasks ?? new NativeDelegator(ctx, compatibility.version);
+    this.native = ports?.tasks ?? new NativeDelegator(ctx);
     this.sessions = ports?.sessions ?? new NativeSessionQueries(ctx, compatibility.version);
-    this.modelQueries = ports?.models ?? createModelQueries(ctx, compatibility.family);
+    this.modelQueries = ports?.models ?? createModelQueries(ctx);
     this.presets = new SnapshotPresets(ctx);
     this.continuation = new ContinuationOwner(ctx, store, config.childContinuation);
   }
@@ -96,7 +96,7 @@ export class AgentDeckController {
     return this.configuration.cwd(agent);
   }
   private resolved(agent?: RuntimeAgent, cwd?: string, signal?: AbortSignal, delegation = false) {
-    return this.configuration.read(agent, cwd, signal, delegation && this.compatibility.family === 'live-policy');
+    return this.configuration.read(agent, cwd, signal, delegation);
   }
   private names(): string[] {
     // An advisory page read must not initialize every dynamic tool provider.
@@ -129,12 +129,12 @@ export class AgentDeckController {
         const choice = roleChoice(role, parent);
         const source = sources.get(role.id);
         return { ...this.selectionView(this.roleView(role, names, catalog.blockers.length > 0), choice,
-          routeAuthorization(choice.configured, parent, routes, !!agent, choice.explicit, this.compatibility.family)), ...(source && !source.startsWith('user:') ? { source } : {}), ...(role.extends ? { parentSource: sources.get(role.extends) ?? 'builtin' } : {}) };
+          routeAuthorization(choice.configured, parent, routes, !!agent, choice.explicit)), ...(source && !source.startsWith('user:') ? { source } : {}), ...(role.extends ? { parentSource: sources.get(role.extends) ?? 'builtin' } : {}) };
       }),
       diagnostics: [...catalog.diagnostics, ...this.diagnostics.map(message => ({ message }))],
       project: catalog.project ?? null,
       overrides: this.store.overrides(),
-      runtime: { ...this.sessions.diagnostics(), canCaptureWorkspaceCuts: this.compatibility.family === 'session-policy', childContinuation: this.continuation.view() },
+      runtime: { ...this.sessions.diagnostics(), childContinuation: this.continuation.view() },
       sessions: this.sessions.roots().map(item => ({ id: item.id, cwd: this.cwd(item) })),
     };
   }
@@ -161,10 +161,9 @@ export class AgentDeckController {
     return role;
   }
   private async authorization(configured: EffectiveSelection | undefined, agent: RuntimeAgent | undefined, explicit: boolean, signal?: AbortSignal): Promise<JsonObject> {
-    const family = this.compatibility.family;
-    const routes = family === 'live-policy' && !explicit ? undefined : await this.modelQueries.policy(agent, signal);
+    const routes = !explicit ? undefined : await this.modelQueries.policy(agent, signal);
     signal?.throwIfAborted();
-    return routeAuthorization(configured, this.modelQueries.inheritance(agent), routes, !!agent, explicit, family);
+    return routeAuthorization(configured, this.modelQueries.inheritance(agent), routes, !!agent, explicit);
   }
   private async resolveConfig(configured: EffectiveSelection, signal?: AbortSignal, parent?: JsonObject): Promise<EffectiveSelection> {
     return this.modelQueries.resolve(configured, signal, parent);
@@ -190,7 +189,7 @@ export class AgentDeckController {
     return { id: role.id, revision: agentRevision(role), mode: role.model.mode, defaultCandidate: role.model.defaultCandidate,
       candidates: (role.model.candidates ?? []).map(candidate => ({ id: candidate.id, purpose: candidate.purpose, provider: candidate.provider, model: candidate.model,
         reasoning: candidate.reasoning,
-        authorization: routeAuthorization(candidate, parent, routes, !!agent, true, this.compatibility.family).status })) };
+        authorization: routeAuthorization(candidate, parent, routes, !!agent, true).status })) };
   }
   async preview(id: string, agent?: RuntimeAgent, signal = new AbortController().signal, request: JsonObject = {}): Promise<JsonObject> {
     signal.throwIfAborted();
@@ -373,7 +372,7 @@ export class AgentDeckController {
     const roleId = optionalString(request.role, 'role') ?? 'general';
     const prompt = requiredString(request.prompt, 'prompt');
     const path = request.cwd === undefined ? undefined : requiredString(request.cwd, 'cwd');
-    const { cwd, nativeCwd, expectedWorkspace } = await delegationWorkspace(this.ctx, this.compatibility.family, parent, path, exec.signal);
+    const { cwd, nativeCwd, expectedWorkspace } = await delegationWorkspace(this.ctx, this.compatibility.version, parent, path, exec.signal);
     const workspace = expectedWorkspace === undefined ? {} : { expectedWorkspace };
     exec.signal.throwIfAborted();
     const role = await this.role(roleId, parent, cwd, exec.signal);
@@ -469,7 +468,7 @@ export class AgentDeckController {
       const snapshot = this.store.snapshots().find(value => value.id === run.revision);
       if (!snapshot) throw new Error('This task is missing its immutable snapshot; do not reroute or restart it.');
       await this.presets.verify(snapshot.presetId);
-      if (this.compatibility.family === 'live-policy') {
+      {
         const expected = snapshot.expectedWorkspace ?? await migratedWorkspace(this.ctx, run, snapshot, childId, signal);
         using observation = await this.ctx.sessionQuery.observeSession(SessionId(childId), { signal });
         checkProjectedWorkspace(this.ctx, expected, observation.projections?.values.workingDirectory);
@@ -536,7 +535,6 @@ export class AgentDeckController {
   async operation(name: string, payload: unknown, actor?: RuntimeAgent, signal = new AbortController().signal): Promise<JsonObject> {
     const request = object(payload ?? {});
     switch (name) {
-      case 'captureWorkspaceCuts': return captureWorkspaceCuts(this.ctx, this.store, signal);
       case 'catalog': return this.catalog(actor, signal, request.cwd);
       case 'models': return this.models(actor, request, signal);
       case 'preview': return this.preview(requiredString(request.id, 'id'), actor, signal, request);

@@ -82,9 +82,8 @@ export function bindRoleAgent(context: HostContext, agent: RuntimeAgent, input: 
     const maximum = legacy ? ceiling(snapshot) : undefined;
     const ctx = agent.ctx as HostContext;
     const expectedWorkspace = await roleWorkspace(ctx, agent, snapshot, signal);
-    releaseWorkspace = expectedWorkspace === undefined ? undefined : fenceWorkspace(ctx, agent, expectedWorkspace);
+    releaseWorkspace = fenceWorkspace(ctx, agent, expectedWorkspace);
     const ensureWorkspace = async (control: AbortSignal) => {
-      if (expectedWorkspace === undefined) return;
       const directories = ctx.get('workingDirectory');
       if (!directories) throw new Error('AgentDeck requires the native workingDirectory service.');
       checkWorkspace(expectedWorkspace, await directories.ensure(agent, control));

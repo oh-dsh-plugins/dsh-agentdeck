@@ -26,8 +26,8 @@ AgentDeck does not add a classifier model or a separate execution loop. Configur
 
 | Component | Supported baseline |
 | --- | --- |
-| AgentDeck | `0.3.5` |
-| DeepSeek Harness | The current source targets official `0.2.3-alpha.3` and `0.2.3-alpha.4` with one archive. |
+| AgentDeck | `0.4.0-rc.2` |
+| DeepSeek Harness | Source targets `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. These are candidate targets, not a claim about final 0.3.0 or 0.4.0. |
 | Node.js | `>=24.22.3`, also subject to the target DSH engine range. |
 | Development environment | DSH CLI on `PATH`; the host-link helper uses a POSIX shell |
 | Optional capabilities | Existing web providers, native tools, or a supported browser integration |
@@ -40,16 +40,22 @@ DSH supplies its own peer packages. Do not independently upgrade them inside an 
 
 DSH's built-in `llm-retry` retries eligible model requests within the same child Session according to the provider's retry policy. The parent receives the child's final outcome after completion or retry exhaustion.
 
-The older AgentDeck `childContinuation` setting defaults to disabled for new tasks. Explicitly enabling it requires settlement and text-mutation APIs unavailable in official Alpha.3. Existing enrolled tasks retain their captured policy and immutable role snapshot. See the [migration guide](docs/migration.md#feature-boundary).
+The older AgentDeck `childContinuation` setting defaults to disabled for new tasks. Explicitly enabling it requires settlement and text-mutation APIs; startup is refused when they are missing. Existing enrolled tasks retain their captured policy and immutable role snapshot. See the [migration guide](docs/migration.md#feature-boundary).
 
 ## Installation
 
-For local acceptance before publication, install the archive from [Build from source](#build-from-source) into a test profile. Use the archive path to select the build under test.
+**Release candidate `0.4.0-rc.2`** supersedes local rc.1 builds. After publication, use the exact version below (npm `next`, not `latest`). Check the [changelog](CHANGELOG.md) and test upgrades on a stopped profile copy. On macOS, matching `/tmp`, `/var` and `/etc` system aliases are accepted; nested project redirects are not.
+
+On DSH 0.2.x keep your matching plugin. On 0.4.0-alpha.1 open the real project directory, not a symlink, before delegating. Before publication, [build from source](#build-from-source) or run the following command from the directory containing the local candidate archive. Replace `web` with your test profile name.
+
+```sh
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+```
 
 Once this version is published, install it from npm:
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.5
+dsh plugin --profile web add dsh-agentdeck@0.4.0-rc.2
 ```
 
 Use your actual profile name instead of `web`. Restart DSH when the manager requests it, then refresh the existing Harness page.
@@ -59,26 +65,25 @@ Use your actual profile name instead of `web`. Restart DSH when the manager requ
 Follow the host's upgrade guidance and check existing tasks before resuming them. See the [migration guide](docs/migration.md).
 ### GitHub Release archive
 
-Download `dsh-agentdeck-0.3.5.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest). The `.tgz` asset is the compiled npm installation package. GitHub's automatic source archives exclude the runtime build.
+After publication, download `dsh-agentdeck-0.4.0-rc.2.tgz` and `SHA256SUMS` from the [candidate release](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0-rc.2). GitHub's automatic source archives exclude the compiled runtime.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.5.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
 ```
 
 ### Build from source
 
-To build and install a local archive:
+Run these commands in the candidate source directory. Check the AgentDeck version before installing.
 
 ```sh
-git clone https://github.com/oh-dsh-plugins/dsh-agentdeck.git
-cd dsh-agentdeck
+npm pkg get version
 npm ci --ignore-scripts
 npm run dev:link-host
 npm run build
 mkdir -p artifacts
-npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.5.tgz
+archive=$(npm pack --ignore-scripts --pack-destination artifacts) &&
+  dsh plugin --profile web add "./artifacts/$archive"
 ```
 
 Use your actual profile name instead of `web`. `dev:link-host` locates the installed DSH CLI and links its existing public peer packages into this checkout; it does not edit the host or active profile. Set `AGENTDECK_DSH_ROOT` to the exact intended host's `@deepseek-ai/dsh` package directory if CLI discovery is unavailable or selects another installation, not to a profile or the parent `node_modules` directory. Its JSON output reports `hostRoot`, the host `version` and `linked` packages; check that it identifies the intended installation.

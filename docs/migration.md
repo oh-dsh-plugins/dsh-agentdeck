@@ -1,16 +1,28 @@
 # DSH compatibility and profile migration
 
-The current source targets official, unmodified DSH `0.2.3-alpha.3` and `0.2.3-alpha.4`. RC.1–RC.5 and Alpha.2 remain historical data formats. The historical preflight below retains its original target and evidence requirements.
+The current source targets official, unmodified DSH `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The historical preflight below retains its original target and evidence requirements.
+
+## Upgrading within the candidate matrix
+
+Stop the source and test a copy with the same AgentDeck archive. Verify child identity and continuation before switching. On 0.4.0-alpha.1, reopen symlink-based parents at the canonical path before starting children. To roll back, stop the target and restore the untouched source with its original runtime. Never open upgraded data with an older host.
+
+## Historical: moving to 0.3.0-rc.3 from 0.2.3 Alpha.3 or Alpha.4
+
+Use the stopped-copy procedure below for each source. Re-select any remote execution host before continuing work. The RC uses `host` where Alpha.4 used `environment`. Verify the original child ID, snapshot, model authorization, saved result and a manual continuation before switching. For rollback, stop the RC, keep its new data separately and reopen the untouched backup with the original runtime and matching plugin at the original path. Reverse opening of RC data on an Alpha runtime is unverified.
 
 ## Feature boundary
 
 New tasks use native delegation. DSH's `llm-retry` applies the provider's retry policy within the same child Session before completion notification. The legacy AgentDeck `childContinuation` option defaults to `{ enabled: false, maxContinuations: 1 }`. A saved explicit `enabled: true` still asks for the legacy settlement and text-mutation contracts. Both stock hosts refuse those starts with `AGENTDECK_CONTINUATION_DEPENDENCY`. Existing enrollment records and their migration restrictions still apply.
 
-## Forward reopen from Alpha.3 to Alpha.4
+## Historical only: 0.2.3 Alpha.3 to Alpha.4
+
+Use the matching archived AgentDeck version, not this candidate.
 
 Use the same AgentDeck archive on both hosts. Stop the Alpha.3 host, preserve the source data, and test the copy before adopting it. The SQLite provider records the absolute database path in its Session markers. Use an isolated test layout that preserves this path across the two process runs, with `recovery: report` for the target open. The release gate exercises both official Session persistence backends and validates a manual continuation of the original child.
 
 ## Before opening historical data
+
+The historical preflight targets `0.2.3-alpha.3` only. It accepts `0.2.2-rc.1` through `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.2.3-alpha.3`. Recognizing an Alpha.4 receipt does not authorize a downgrade; preflight rejects that source before accessing storage.
 
 Keep the source profile with its matching runtime. Stop all writers before making a consistent copy. Check in the compatible source environment and repeat on the stopped copy, before any target open or Session resume. Never run different DSH versions concurrently against the same profile.
 

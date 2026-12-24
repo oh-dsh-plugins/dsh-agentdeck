@@ -26,8 +26,8 @@ AgentDeck 不增加分类模型或独立执行循环。配置了某项能力或�
 
 | 组件 | 支持基线 |
 | --- | --- |
-| AgentDeck | `0.3.5` |
-| DeepSeek Harness | 同一安装包面向官方 `0.2.3-alpha.3` 和 `0.2.3-alpha.4`。 |
+| AgentDeck | `0.4.0-rc.2` |
+| DeepSeek Harness | 源码面向 `0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1`，不代表已验证两个系列的正式版。 |
 | Node.js | `>=24.22.3`，同时满足目标 DSH 自身的引擎范围。 |
 | 开发环境 | `PATH` 中可找到 DSH CLI；宿主依赖链接脚本使用 POSIX shell |
 | 可选能力 | 已有网页服务、原生工具或受支持的浏览器集成 |
@@ -40,16 +40,22 @@ DSH 提供自身的同伴依赖（peer dependencies）。不要为了满足本�
 
 DSH 自带的 `llm-retry` 按模型服务的重试策略，在同一个子会话内重试符合条件的模型请求。子任务完成或重试耗尽后，父会话收到最终结果。
 
-AgentDeck 旧配置 `childContinuation` 对新任务默认关闭。显式开启需要官方 Alpha.3 未提供的任务结算和文本变更接口。已登记任务保留原有策略与角色快照。见[迁移指南](docs/migration.md#feature-boundary)。
+AgentDeck 旧配置 `childContinuation` 对新任务默认关闭。显式开启需要任务结算和文本变更接口，宿主缺少接口时会拒绝启动。已登记任务保留原有策略与角色快照。见[迁移指南](docs/migration.md#feature-boundary)。
 
 ## 安装
 
-发布前进行本地验收时，请把[从源码构建](#从源码构建)得到的安装包装进测试配置档。用文件路径指定要测试的包。
+**候选版 `0.4.0-rc.2`** 替代此前的本地 rc.1 构建。发布后请使用下方精确版本（npm `next`，不是 `latest`）。请先阅读[更新日志](CHANGELOG.md)，在停止写入的配置档副本上验证升级。macOS 允许指向对应真实目录的 `/tmp`、`/var` 和 `/etc` 系统别名，不放行嵌套的项目链接改指。
+
+DSH 0.2.x 请保留匹配的旧插件。使用 0.4.0-alpha.1 时，请从项目真实目录而非符号链接打开会话后再委派。发布前可[从源码构建](#从源码构建)，或在本地候选包所在目录执行以下命令。请将 `web` 换成测试配置档名称。
+
+```sh
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+```
 
 此版本发布后，可从 npm 安装。
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.3.5
+dsh plugin --profile web add dsh-agentdeck@0.4.0-rc.2
 ```
 
 使用其他配置档（profile）时，将 `web` 替换为实际名称。管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。
@@ -59,26 +65,25 @@ dsh plugin --profile web add dsh-agentdeck@0.3.5
 切换 DSH 版本时，请遵循宿主的升级说明，并在恢复已有任务前完成检查。见[迁移指南](docs/migration.md)。
 ### GitHub Release 安装包
 
-从 [GitHub Releases](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/latest) 下载 `dsh-agentdeck-0.3.5.tgz` 和 `SHA256SUMS`。`.tgz` 附件是包含编译后运行文件的 npm 安装包。GitHub 自动生成的源码压缩包不包含这些构建结果。
+发布后，从[候选版发布页](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0-rc.2)下载 `dsh-agentdeck-0.4.0-rc.2.tgz` 和 `SHA256SUMS`。GitHub 自动生成的源码压缩包不包含编译后的运行文件。
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.3.5.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
 ```
 
 ### 从源码构建
 
-如需构建并安装本地归档：
+请在候选版源码目录中执行以下命令，先核对 AgentDeck 版本再安装。
 
 ```sh
-git clone https://github.com/oh-dsh-plugins/dsh-agentdeck.git
-cd dsh-agentdeck
+npm pkg get version
 npm ci --ignore-scripts
 npm run dev:link-host
 npm run build
 mkdir -p artifacts
-npm pack --ignore-scripts --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-agentdeck-0.3.5.tgz
+archive=$(npm pack --ignore-scripts --pack-destination artifacts) &&
+  dsh plugin --profile web add "./artifacts/$archive"
 ```
 
 使用其他配置档（profile）时，将 `web` 替换为实际名称。`dev:link-host` 查找已安装的 DSH CLI，并将其现有公开同伴依赖链接到当前项目，不修改宿主或活动配置档。如果无法发现 CLI 或选中了另一套安装，通过 `AGENTDECK_DSH_ROOT` 指定目标宿主的确切 `@deepseek-ai/dsh` 包目录，而非配置档或上层 `node_modules` 目录。脚本的 JSON 输出包含 `hostRoot`、宿主 `version` 及 `linked` 包列表，请确认它指向预期安装。

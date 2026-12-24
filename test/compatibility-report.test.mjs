@@ -69,11 +69,13 @@ test('capability probe reports only known missing contracts as unsupported', asy
 // installed-host acceptance: the separate archive gate exercises the real CLI.
 async function candidate(t, report, { regressionFailure = false, strict = false, adapted = false, behavior = [], versions, wrongReceipt = false, aliasedRoot = false, todoFailure = false } = {}) {
   const f = await fixture(t);
-  await f.put('package.json', JSON.stringify({ name: 'compatibility-runner-fixture', version: '0.3.3', type: 'module', engines: { dsh: '0.2.3-alpha.3 || 0.2.3-alpha.4' } }));
+  await f.put('package.json', JSON.stringify({ name: 'compatibility-runner-fixture', version: '0.3.3', type: 'module', engines: { dsh: '0.3.0-rc.3 || 0.3.0-rc.4 || 0.4.0-alpha.1' } }));
   await f.put('tsconfig.json', '{}');
   await f.put('artifacts/dsh-agentdeck-0.3.3.tgz', 'immutable test archive');
-  await f.put('scripts/verify-compatibility.mjs', await readFile(new URL('../scripts/verify-compatibility.mjs', import.meta.url), 'utf8'));
-  await f.put('scripts/prepare-alpha3-host.mjs', `
+  for (const name of ['verify-compatibility.mjs', 'upgrade-matrix.mjs']) {
+    await f.put(`scripts/${name}`, await readFile(new URL(`../scripts/${name}`, import.meta.url), 'utf8'));
+  }
+  await f.put('scripts/prepare-stock-host.mjs', `
     import { mkdir, writeFile } from 'node:fs/promises';
     import { join } from 'node:path';
     export async function prepareStockHost(output, targetVersion) {
@@ -163,7 +165,7 @@ test('stock target reports legacy capability and leaves missing native behavior 
   assert.equal(report.results[0].ordinaryRegression, 'passed');
   assert.equal(report.results[0].status, 'unverified');
   assert.deepEqual(report.results[0].legacyContinuationContract, unsupported);
-  assert.equal(f.calls.filter(call => call.args[0] === '--test').length, 2);
+  assert.equal(f.calls.filter(call => call.args[0] === '--test').length, 3);
 });
 
 for (const behavior of [[], ['native-request-retry'], ['parent-ptc']]) {
@@ -181,7 +183,7 @@ for (const behavior of [[], ['native-request-retry'], ['parent-ptc']]) {
   });
 }
 
-test('release gate requires both host results and both cold storage upgrades on one archive', async t => {
+test('release gate requires three host results and six cold storage upgrades on one archive', async t => {
   const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'], aliasedRoot: true });
   assert.equal(f.result.status, 0, f.result.stderr);
   const report = JSON.parse(await readFile(join(f.output, 'results.json'), 'utf8'));
@@ -189,19 +191,22 @@ test('release gate requires both host results and both cold storage upgrades on 
   assert.equal(report.results[0].status, 'passed');
   assert.deepEqual(report.results[0].legacyContinuationContract, unsupported);
   assert.deepEqual(report.results[0].behavioralAcceptance, { nativeRequestRetry: 'passed', parentPtc: 'passed' });
-  assert.deepEqual(report.results.map(x => x.version), ['0.2.3-alpha.3', '0.2.3-alpha.4']);
-  assert.deepEqual(report.upgrades.map(x => x.persistence), ['jsonl', 'sqlite']);
+  const [a, b, c] = ['0.3.0-rc.3', '0.3.0-rc.4', '0.4.0-alpha.1'];
+  assert.deepEqual(report.results.map(x => x.version), [a, b, c]);
+  assert.deepEqual(report.upgrades.map(x => [x.from, x.to, x.persistence]), [
+    [a, b, 'jsonl'], [a, b, 'sqlite'], [a, c, 'jsonl'], [a, c, 'sqlite'], [b, c, 'jsonl'], [b, c, 'sqlite'],
+  ]);
   for (const item of [...report.results, ...report.upgrades]) assert.equal(item.sha256, report.sha256);
 });
 
-test('a failed Alpha.4 rerun cannot leave the previous passing report at the same root', async t => {
+test('a failed RC.4 rerun cannot leave the previous passing report at the same root', async t => {
   const f = await candidate(t, unsupported, { strict: true, behavior: ['native-request-retry', 'parent-ptc'] });
   assert.equal(f.result.status, 0, f.result.stderr);
   const report = join(f.output, 'results.json');
   assert.equal(JSON.parse(await readFile(report, 'utf8')).fullySupported, true);
   const failed = f.execute({ AGENTDECK_TEST_FAILED_RERUN: '1' });
   assert.equal(failed.status, 1, failed.stderr);
-  assert.match(failed.stderr, /0\.2\.3-alpha\.4-[^/]+\/tests\.log/);
+  assert.match(failed.stderr, /0\.3\.0-rc\.4-[^/]+\/tests\.log/);
   await assert.rejects(readFile(report, 'utf8'), { code: 'ENOENT' });
   const retried = f.execute();
   assert.equal(retried.status, 0, retried.stderr);
@@ -226,14 +231,14 @@ test('a TODO regression on one SDK cannot certify full compatibility', async t =
 });
 
 test('single-host evidence is useful for debugging but cannot certify a release', async t => {
-  const options = { versions: '0.2.3-alpha.4', behavior: ['native-request-retry', 'parent-ptc'] };
+  const options = { versions: '0.3.0-rc.4', behavior: ['native-request-retry', 'parent-ptc'] };
   const f = await candidate(t, unsupported, options);
   assert.equal(f.result.status, 0, f.result.stderr);
   const report = JSON.parse(await readFile(join(f.output, 'results.json'), 'utf8'));
   assert.equal(report.fullDeclaredHostSet, false);
   assert.equal(report.fullySupported, false);
   assert.deepEqual(report.upgrades, []);
-  assert.deepEqual(report.results.map(x => x.version), ['0.2.3-alpha.4']);
+  assert.deepEqual(report.results.map(x => x.version), ['0.3.0-rc.4']);
   const strict = await candidate(t, unsupported, { ...options, strict: true });
   assert.equal(strict.result.status, 1, strict.result.stderr);
   assert.match(strict.result.stderr, /needs every declared host/);
@@ -246,7 +251,7 @@ for (const [name, report, options] of [
   ['incomplete positive report', { status: 'supported', required: true }, {}],
   ['ordinary regression failure on unsupported target', unsupported, { regressionFailure: true }],
   ['adapted host option', unsupported, { adapted: true }],
-  ['duplicate host selection', unsupported, { versions: '0.2.3-alpha.3,0.2.3-alpha.3' }],
+  ['duplicate host selection', unsupported, { versions: '0.3.0-rc.3,0.3.0-rc.3' }],
   ['wrong installed archive receipt', unsupported, { wrongReceipt: true }],
 ]) test('target gate fails on ' + name, async t => {
   const f = await candidate(t, report, options);

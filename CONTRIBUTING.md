@@ -4,7 +4,9 @@ Bug reports, focused fixes and documentation improvements are welcome. Open an i
 
 ## Development
 
-Use a POSIX development environment with official DSH `0.2.3-alpha.3` or `0.2.3-alpha.4` and Node.js `>=24.22.3`, also satisfying DSH's own engine range. Earlier Session formats are supported for migration checks. See the [migration guide](docs/migration.md).
+CI runs the strict four-host matrix on Linux and a separate macOS workspace check on DSH `0.4.0-alpha.1`. To repeat the latter after building with that SDK, run `node --test test/compatibility-contract.test.mjs test/migration-preflight.test.mjs`.
+
+Use a POSIX development environment with official DSH `0.3.0-rc.3` (build baseline), `0.3.0-rc.4`, `0.3.0-rc.5` or `0.4.0-alpha.1` and Node.js `>=24.22.3`, also satisfying DSH's own engine range. Earlier Session formats are supported for migration checks. See the [migration guide](docs/migration.md).
 
 ```sh
 npm ci --ignore-scripts

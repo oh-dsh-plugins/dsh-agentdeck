@@ -58,7 +58,7 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${pkg.version}\ndist-tag=${pkg.version.includes('-') ? 'next' : 'latest'}\nsource-commit=${git('rev-parse', 'HEAD')}\n`);
           NODE
       - name: Install DSH build baseline and native manager dependency
-        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.3-alpha.3 pnpm@11.25.0
+        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.3 pnpm@11.25.0
       - name: Install source dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Link public host packages
@@ -232,7 +232,7 @@ jobs:
           const gh = (...args) => execFileSync('gh', args, { stdio: 'inherit' });
           const response = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json' } });
           if (response.status === 404) {
-            writeFileSync('artifacts/release-notes.md', `Install / 安装：\n\n\`dsh plugin --profile web add dsh-agentdeck@${process.env.VERSION}\`\n\nThe .tgz asset is the tested npm package. Verify it with SHA256SUMS.\n.tgz 附件为通过测试的 npm 安装包，可用 SHA256SUMS 校验。\n\nSee README.md / README.zh-CN.md for compatibility and usage.\n`);
+            writeFileSync('artifacts/release-notes.md', `Install / 安装：\n\n\`dsh plugin --profile web add dsh-agentdeck@${process.env.VERSION}\`\n\nThe .tgz asset is the tested npm package. Verify it with SHA256SUMS.\n.tgz 附件为通过测试的 npm 安装包，可用 SHA256SUMS 校验。\n\n[Compatibility and upgrade notes](https://github.com/${repo}/blob/${tag}/README.md) · [兼容范围与升级说明](https://github.com/${repo}/blob/${tag}/README.zh-CN.md) · [Changelog / 更新日志](https://github.com/${repo}/blob/${tag}/CHANGELOG.md)\n`);
             gh('release', 'create', tag, ...files.map(file => `artifacts/${file}`), '--repo', repo, '--verify-tag', '--title', `DSH AgentDeck ${tag}`, '--generate-notes', '--notes-file', 'artifacts/release-notes.md', ...(process.env.DIST_TAG === 'next' ? ['--prerelease'] : []));
           } else {
             if (!response.ok) throw new Error(`GitHub Release: HTTP ${response.status}`);

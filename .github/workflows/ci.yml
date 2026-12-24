@@ -14,6 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  macos-workspace:
+    name: macOS workspace contracts / DSH 0.4.0-alpha.1
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare isolated Alpha SDK
+        run: node scripts/prepare-stock-host.mjs "$(realpath "$RUNNER_TEMP")/agentdeck-sdk" 0.4.0-alpha.1
+      - name: Link and verify workspace contracts
+        env:
+          AGENTDECK_DSH_ROOT: ${{ runner.temp }}/agentdeck-sdk/node_modules/@deepseek-ai/dsh
+          AGENTDECK_DSH_MODULE_ROOT: ${{ runner.temp }}/agentdeck-sdk/node_modules
+          AGENTDECK_EXPECT_DSH_VERSION: 0.4.0-alpha.1
+        run: |
+          npm run dev:link-host
+          npm run build
+          node --test test/compatibility-contract.test.mjs test/migration-preflight.test.mjs
+
   check:
     name: DSH compatibility / Node 24
     runs-on: ubuntu-latest
@@ -29,7 +54,7 @@ jobs:
           node-version: 24.22.3
           cache: npm
       - name: Install DSH build baseline and native manager dependency
-        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.3-alpha.3 pnpm@11.25.0
+        run: npm install --global --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.3 pnpm@11.25.0
       - name: Install source dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Link public host packages
@@ -46,8 +71,8 @@ jobs:
         run: npm run check:pack
       - name: Pack one compatibility candidate
         run: mkdir -p artifacts && npm pack --ignore-scripts --pack-destination artifacts
-      - name: Check the same archive on Alpha.3 and Alpha.4
-        run: npm run test:compatibility
+      - name: Check the same archive on all four declared DSH releases
+        run: npm run test:compatibility -- --require-full-support
       - name: Preserve compatibility results and logs
         if: always()
         uses: actions/upload-artifact@v7.0.2

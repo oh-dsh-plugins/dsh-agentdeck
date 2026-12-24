@@ -38,26 +38,14 @@ import nativeToolsPackage from '@deepseek-ai/dsh-tools/package.json' with { type
 import { NativeToolRegistry, ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline';
 import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory';
 
-assert.ok(['0.2.3-alpha.3', '0.2.3-alpha.4'].includes(nativeToolsPackage.version), 'This fixture requires a supported stock SDK.');
-const useSessionData = nativeToolsPackage.version === '0.2.3-alpha.4';
-const { default: SessionStore } = useSessionData
-  ? await import('@deepseek-ai/dsh-session-store')
-  : await import('@deepseek-ai/dsh-session');
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted';
 
 export async function persistFixtureFork(ctx, source, id) {
-  if (useSessionData) {
-    const last = source.snapshotEvents().at(-1);
-    assert.ok(last, 'Fixture parent must have a persisted fork boundary');
-    const data = await source.readonlyView().fork(id, { at: last.seq });
-    try { await data.flush(); } finally { await data.close(); }
-    return;
-  }
-  const fork = ctx.get('sessions').fork(source, undefined, id);
-  const writer = await ctx.get('sessionPersistence').create(fork.header, {
-    inheritedEventCount: fork.inheritedEventCount,
-    parentSource: { sessionId: source.id, endSeq: fork.inheritedEventCount, events: fork.snapshotEvents() },
-  });
-  await writer.close();
+  const last = source.snapshotEvents().at(-1);
+  assert.ok(last, 'Fixture parent must have a persisted fork boundary');
+  const data = await source.readonlyView().fork(id, { at: last.seq });
+  try { await data.flush(); } finally { await data.close(); }
 }
 export const liveHost = true;
 export const PRIVATE_TOOL = 'agentdeck_native_private_probe';
@@ -232,10 +220,7 @@ export async function createNativeHarness({ policy, toolOptions = {}, holdChild 
       assert.equal(persistence, 'jsonl');
       await root.plugin(JsonlPersistence, persistenceConfig);
     }
-    if (useSessionData) {
-      const { default: PersistedSessionData } = await import('@deepseek-ai/dsh-session-data-persisted');
-      await root.plugin(PersistedSessionData);
-    }
+    await root.plugin(PersistedSessionData);
     await root.plugin(ExactReadQuery);
     await root.plugin(AgentRegistry);
     await root.plugin(AgentLoop);

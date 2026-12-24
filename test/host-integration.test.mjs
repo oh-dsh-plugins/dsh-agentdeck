@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import Loader, { Group } from '@deepseek-ai/cordis-plugin-loader';
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry';
+import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
 import Storage from '@deepseek-ai/dsh-storage';
 import * as StorageJson from '@deepseek-ai/dsh-storage-json';
@@ -934,7 +935,7 @@ test('explicit relative child cwd selects the target project role before native 
   } finally { await f.close(); }
 });
 
-test('Alpha accepts a legacy parent workspace alias and rejects retargeting during activation', async () => {
+test('RC pins inherited aliases and rejects retargeting; Alpha.1 refuses mutable aliases before dispatch', async () => {
   if (!liveHost) return;
   let retarget;
   let handle;
@@ -949,7 +950,13 @@ test('Alpha accepts a legacy parent workspace alias and rejects retargeting duri
     handle = await f.ctx.get('agents').create({ sessionId: 'legacy-alias-parent', meta: { cwd: alias }, agentOptions: ROUTE });
     const parent = handle.agent;
     assert.equal(parent.session.header.cwd, alias);
-    const run = success(await start(f, { cwd: '.' }, { agent: parent }));
+    const result = await start(f, { cwd: '.' }, { agent: parent });
+    if (getDshRuntimeVersion() === '0.4.0-alpha.1') {
+      assert.match(text(result), /AGENTDECK_WORKSPACE_MISMATCH.*canonical workspace/);
+      assert.equal(f.h.starts.length, 0);
+      return;
+    }
+    const run = success(result);
     assert.equal(f.domain().table('snapshots').get(run.revision).expectedWorkspace, project);
     assert.equal(f.ctx.get('workingDirectory').get(f.ctx.agents.get(run.childId).session), project);
     await bounded(f.ctx.subagents.waitForTreeWork(parent), 'legacy alias parent tree settlement');
@@ -968,7 +975,7 @@ test('Alpha accepts a legacy parent workspace alias and rejects retargeting duri
   }
 });
 
-test('Alpha reads project roles from the verified workspace even when its alias shifts temporarily', async t => {
+test('RC reads roles from the pinned workspace; Alpha.1 refuses aliases before role lookup', async t => {
   if (!liveHost) return;
   let restoreAlias;
   let handle;
@@ -1001,7 +1008,14 @@ test('Alpha reads project roles from the verified workspace even when its alias 
       }
       return target;
     });
-    const run = success(await start(f, { role: 'workspace-reader' }, { agent: handle.agent }));
+    const result = await start(f, { role: 'workspace-reader' }, { agent: handle.agent });
+    if (getDshRuntimeVersion() === '0.4.0-alpha.1') {
+      assert.match(text(result), /AGENTDECK_WORKSPACE_MISMATCH.*canonical workspace/);
+      assert.equal(shifted, false);
+      assert.equal(f.h.starts.length, 0);
+      return;
+    }
+    const run = success(result);
     const snapshot = f.domain().table('snapshots').get(run.revision);
     assert.equal(snapshot.expectedWorkspace, project);
     assert.equal(f.ctx.get('workingDirectory').get(f.ctx.agents.get(run.childId).session), project);

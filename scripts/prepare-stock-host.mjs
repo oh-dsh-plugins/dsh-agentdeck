@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 const project = fileURLToPath(new URL('../', import.meta.url));
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
-export async function prepareStockHost(output, targetVersion) {
+export async function prepareStockHost(output, targetVersion, cache) {
   const delivery = await json(join(project, 'package.json'));
   assert.ok(delivery.engines.dsh.split(/\s*\|\|\s*/).includes(targetVersion), `Unsupported stock host: ${targetVersion}`);
   assert.ok(isAbsolute(output), 'Use an absolute task-owned host directory.');
@@ -47,7 +47,7 @@ export async function prepareStockHost(output, targetVersion) {
   const manifestPath = join(root, 'package.json');
   const manifest = { name: 'agentdeck-isolated-stock-host', private: true, type: 'module', dependencies };
   const env = { ...process.env, PATH: dirname(process.execPath) + delimiter + process.env.PATH,
-    npm_config_cache: join(root, '.npm-cache') };
+    npm_config_cache: cache ?? join(root, '.npm-cache') };
   for (const key of Object.keys(env)) {
     if (key.startsWith('DSH_') || key.startsWith('AGENTDECK_') || ['NODE_PATH', 'NODE_OPTIONS'].includes(key)) delete env[key];
   }
@@ -112,6 +112,6 @@ export async function prepareStockHost(output, targetVersion) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert.ok(process.argv[2], 'Usage: node scripts/prepare-alpha3-host.mjs /absolute/new-host [version]');
-  await prepareStockHost(process.argv[2], process.argv[3] ?? '0.2.3-alpha.3');
+  assert.ok(process.argv[2] && process.argv[3], 'Usage: node scripts/prepare-stock-host.mjs /absolute/new-host version');
+  await prepareStockHost(process.argv[2], process.argv[3]);
 }

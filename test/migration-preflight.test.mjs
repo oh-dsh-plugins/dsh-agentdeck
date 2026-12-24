@@ -38,6 +38,14 @@ test('retired runtime versions remain valid historical sources only', () => {
   assert.equal(historicalHostFamily('0.2.2-rc.99'), undefined);
 });
 
+test('Alpha.4 receipts remain recognizable but downgrade preflight refuses before storage access', async () => {
+  const version = '0.2.3-alpha.4';
+  assert.equal(historicalHostFamily(version), 'live-policy');
+  const ctx = { get() { assert.fail('must not access storage'); } };
+  await assert.rejects(preflightMigration(ctx, version, { inventorySessionIds: async () => assert.fail('must not inventory') }),
+    /downgrades are not supported/);
+});
+
 test('preflight reads offline raw logs twice, preserves historical policy and closes every owner', async () => {
   const f = fixture(); const original = structuredClone(f.rows);
   assert.deepEqual(await f.preflight(), { sourceVersion: '0.2.3-alpha.2', targetVersion: '0.2.3-alpha.3', sessions: 2, snapshots: 1, runs: 1, continuations: 0, work: 0 });
@@ -292,6 +300,20 @@ test('preflight refuses native inbox evidence even without a plugin continuation
   await assert.rejects(f.preflight(), /native inbox history.*unverified/);
   assert.equal(f.handles, 0); assert.equal(f.closed, 1);
 });
+
+for (const type of ['working-directory/change', 'workspace-root/change']) {
+  test(`${type} invalidates an otherwise matching historical workspace receipt`, async () => {
+    const f = fixture();
+    delete f.rows.snapshots[0][1].expectedWorkspace;
+    const events = f.sessions.get('child').events;
+    f.rows.runs[0][1].workspaceCut = { sourceVersion: '0.2.2-rc.5', childId: 'child', parentId: 'parent',
+      presetId: 'preset', snapshotId: 'snapshot', createdAt: 1, cwd: '/fixture', cursor: 0,
+      directoryHistory: directoryHistory(events) };
+    await f.preflight('0.2.2-rc.5');
+    events.push({ seq: 1, type, data: { cwd: '/other' } });
+    await assert.rejects(f.preflight('0.2.2-rc.5'), /no matching historical workspace receipt/);
+  });
+}
 
 test('historical workspace eligibility requires matching durable identity and directory history', async () => {
   const valid = () => {

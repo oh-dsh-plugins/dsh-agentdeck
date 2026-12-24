@@ -69,7 +69,7 @@ async function fixture(role = 'reader', workContract = true) {
     inheritance: () => ({ provider: 'p', model: 'm' }), policy: async () => [{ provider: 'p', model: 'm' }],
     resolve: async value => ({ ...value }), info: async (provider, model) => ({ provider, id: model, name: model, label: model, authorized: true, metadataResolved: true, efforts: [], inputModalities: ['text'] }),
   };
-  const controller = new AgentDeckController(root, store, { childContinuation: { enabled: true } }, { tasks, sessions, models }, { version: '0.2.3-alpha.3', family: 'live-policy' });
+  const controller = new AgentDeckController(root, store, { childContinuation: { enabled: true } }, { tasks, sessions, models });
   const exec = { agent: actor, callId: 'original-call', token: {}, signal: new AbortController().signal };
   const start = () => controller.start({ role, prompt: 'Inspect the same authorized task.' }, exec);
   const request = () => ({ binding: state.calls[0].binding, parent: actor, child: { id: state.calls[0].binding.childId, session: { snapshotEvents: () => events } },

@@ -184,7 +184,8 @@ test('historical budget counts appended prompt updates and admits again after ac
     let prompt = 'a'.repeat(32_000);
     agent.ctx.systemPrompt.section({ name: 'fixture-changing-instructions', order: agent.ctx.systemPrompt.getSectionOrder('TOOL_SUBAGENT'), text: () => prompt });
     const ask = async () => {
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue within the saved budget.' }], source: { kind: 'user' } }));
+      // Supply compressible user history even when the SDK excludes system sections.
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue within the saved budget. '.repeat(32) }], source: { kind: 'user' } }));
       await bounded(agent.whenIdle(), 'historical prompt admission');
     };
     await ask();
@@ -193,7 +194,7 @@ test('historical budget counts appended prompt updates and admits again after ac
     await ask();
     assert.equal(f.h.adapter.requests.filter(request => request.sessionId === agent.id).length, 1, 'retained old prompt plus new delta must refuse before provider dispatch');
     assert.ok(f.h.events.some(({ session, event }) => session === agent.session && event.type === 'turn/end' && /total ceiling/.test(event.data.reason.error?.message ?? '')));
-    await f.h.ctx.plugin(BasicCompaction);
+    await f.h.ctx.plugin(BasicCompaction, { maxTokens: 2048 });
     const compacted = await f.h.ctx.get('compaction').compactNow(agent, new AbortController().signal);
     assert.ok(compacted, 'native compaction must actually remove retained history');
     prompt = 'Short current instructions.';

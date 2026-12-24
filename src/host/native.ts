@@ -7,17 +7,10 @@ import { record, type TaskCommands } from './contracts.js';
 import type { ContinuationBinding } from './continuation.js';
 import type { LogicalSettlementReview, LogicalFinalCommit, LogicalOwnerClose, NativeContinuationReceipt } from './continuation-coordinator.js';
 import { activationSession } from './sessions.js';
-import { hostCompatibility, type SupportedHostVersion } from './compatibility.js';
 
 /** Encode the enclosing call using the verified host's public input contract. */
-export function nativeCallParent(version: SupportedHostVersion, outer: ToolRunContext) {
-  const parent = version === '0.2.3-alpha.3' ? outer.token : {
-    token: outer.token,
-    environment: 'environment' in outer ? outer.environment : undefined,
-  };
-  // Each supported SDK declares one of these two shapes. Keep the assertion
-  // at this boundary so the rest of prepare remains checked by that SDK.
-  return parent as NonNullable<Parameters<ToolExecutionPipeline['prepare']>[0]['parent']>;
+export function nativeCallParent({ token, host }: ToolRunContext) {
+  return { token, host };
 }
 
 export class NativeDelegationFailure extends Error {
@@ -52,7 +45,7 @@ export function settlementStartService(value: unknown): SettlementStartService {
 export class NativeDelegator implements TaskCommands {
   private readonly entries = new Map<string, Promise<{ key: object; name: string; registry: NativeToolRegistry; dispose(): Promise<void> }>>();
   private closed = false;
-  constructor(private readonly ctx: HostContext, private readonly version = hostCompatibility().version) {}
+  constructor(private readonly ctx: HostContext) {}
   private entry(presetId?: string, maxTokens?: number): Promise<{ key: object; name: string; registry: NativeToolRegistry; dispose(): Promise<void> }> {
     const identity = `${presetId ?? 'native-inherited'}-${maxTokens ?? 'default'}`;
     let pending = this.entries.get(identity);
@@ -90,7 +83,7 @@ export class NativeDelegator implements TaskCommands {
       });
       const prepared = await pipeline.prepare({
         callId: `${outer.callId}:agentdeck-native` as any,
-        rootCallId: outer.rootCallId, parent: nativeCallParent(this.version, outer),
+        rootCallId: outer.rootCallId, parent: nativeCallParent(outer),
         name: entry.name, arguments: args, agent: outer.agent, signal: outer.signal,
       });
       return { pipeline, prepared };

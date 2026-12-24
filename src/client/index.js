@@ -849,11 +849,6 @@ window.__ModuleLoader__.load({
         isDisposed: () => disposed,
         set: publish, error, openModelExport, exportModels, importModels, updateModelTransfer, mapTransferRoute, setTransferDefault, removeTransferRoute, transferIssue, checkModelTransfer, previewModelTransfer, adoptModelTransfer, openForm, restoreField, loadModelMetadata, loadCatalog, select, canEdit, useProjectEdit, edit, updateForm, setModelMode, updateCandidate, addCandidate, removeCandidate, selectPreviewCandidate, beginCreate, setNewId, setNewBase, importText, useExistingDocument, materializeDraft, save, reset, discard, setSession,
         loadModels, loadProviders, loadSuggestionModelOptions, suggestionModelOptionsState, loadModelOptions, modelOptionsState, modelMetadataState, loadCandidateOptions, loadCandidateMetadata, setCandidateProvider, setCandidateModel, loadPreview, syncReads, refresh, previewChange, acceptChangeImpact, setRunParent, openSuggestion, updateSuggestion, generateSuggestion, adoptSuggestion, suggestionCurrent,
-        captureWorkspaceCuts: () => {
-          if (!state.catalog?.runtime?.canCaptureWorkspaceCuts || state.busy.workspaceCapture) return;
-          publish({ workspaceCapture: null });
-          return request('workspaceCapture', 'captureWorkspaceCuts', {}, value => publish({ workspaceCapture: value }));
-        },
         loadRuns: (more = false) => {
           const cursor = more && state.runCursor;
           if (!cursor) api.closeResult();
@@ -1440,13 +1435,6 @@ window.__ModuleLoader__.load({
           state.tab === 'runs' && h(Runs, { state, controller, t, locale }),
           state.tab === 'diagnostics' && h('section', { 'aria-label': t('diagnostics') },
             state.catalog?.runtime && h(React.Fragment, null, h('h3', null, t('runtime')), h(Stats, { rows: [[t('compatibilityVersion'), state.catalog.runtime.compatibilityVersion], [t('nativeProvider'), t(state.catalog.runtime.nativeProvider ? 'yes' : 'no')], [t('storage'), t(state.catalog.runtime.storage ? 'yes' : 'no')]] })),
-            state.catalog?.runtime?.canCaptureWorkspaceCuts && h('div', { className: 'ad-section' },
-              h('p', { className: 'ad-help' }, t('captureWorkspaceHelp')),
-              h(Button, { disabled: state.busy.workspaceCapture, onClick: () => controller.captureWorkspaceCuts() }, t('captureWorkspaceCuts')),
-              h(ErrorNotice, { value: state.errors.workspaceCapture, t }),
-              state.workspaceCapture && h(React.Fragment, null,
-                h('p', { role: 'status' }, t('captureWorkspaceResult', { captured: state.workspaceCapture.captured.length, pending: state.workspaceCapture.pending.length })),
-                state.workspaceCapture.pending.length > 0 && h('ul', null, state.workspaceCapture.pending.map(item => h('li', { key: item.runId }, `${item.runId}: ${item.reason}`))))),
             h('div', { className: 'ad-section' }, h('h3', null, t('diagnostics')), state.catalog?.diagnostics.length ? h(DiagnosticList, { items: state.catalog.diagnostics, t }) : h('p', { className: 'ad-empty' }, t('noDiagnostics')))))
       );
     }

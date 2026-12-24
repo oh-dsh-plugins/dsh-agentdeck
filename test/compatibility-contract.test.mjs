@@ -3,31 +3,50 @@ import test from 'node:test';
 import { activationSession, NativeSessionQueries } from '../lib/host/sessions.js';
 import { modelView, liveRoutes, routeAuthorization } from '../lib/host/models.js';
 import { readRunResult } from '../lib/host/results.js';
-import { hostCompatibility, supportedHosts } from '../lib/host/compatibility.js';
+import { delegationWorkspace, hostCompatibility, supportedHosts } from '../lib/host/compatibility.js';
+import { checkWorkspace } from '../lib/host/workspace.js';
 import { nativeCallParent } from '../lib/host/native.js';
 import { readFile } from 'node:fs/promises';
 
 test('the runtime adapter and install manifest admit the same exact DSH releases', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const declared = manifest.engines.dsh.split(/\s*\|\|\s*/);
-  assert.deepEqual(Object.keys(supportedHosts), declared);
+  assert.deepEqual(declared, ['0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.1']);
+  assert.deepEqual(supportedHosts, declared);
   for (const [name, range] of Object.entries(manifest.peerDependencies)) {
     if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, manifest.engines.dsh);
   }
-  for (const version of declared) assert.deepEqual(hostCompatibility(version), { version, family: 'live-policy' });
-  for (const version of ['0.2.2', '0.2.3-alpha.1', '0.2.3-alpha.5', '0.2.3-alpha.999', '1.0.0', 'constructor']) {
+  for (const version of declared) assert.deepEqual(hostCompatibility(version), { version });
+  for (const version of ['0.2.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0', '0.4.0', '0.4.0-alpha.2', '1.0.0', 'constructor']) {
     assert.throws(() => hostCompatibility(version), /AGENTDECK_UNSUPPORTED_DSH/);
   }
+});
+
+test('Alpha.1 allows only matching system aliases and refuses nested redirects', async () => {
+  const check = (path, target) => delegationWorkspace({ get: key => key === 'workingDirectory'
+    ? { ensure: async () => path } : { resolve: async () => target, processPath: value => value } },
+    '0.4.0-alpha.1', {}, undefined, new AbortController().signal);
+  for (const root of ['tmp', 'var', 'etc']) {
+    const path = `/${root}/project`, target = `/private${path}`;
+    if (process.platform === 'darwin') {
+      assert.equal((await check(path, target)).expectedWorkspace, target);
+      checkWorkspace(target, path);
+    } else await assert.rejects(check(path, target), /AGENTDECK_WORKSPACE_MISMATCH/);
+    await assert.rejects(check(`/${root}-project`, `/private/${root}-project`), /AGENTDECK_WORKSPACE_MISMATCH/);
+    await assert.rejects(check(`/${root}/link/../project`, target), /AGENTDECK_WORKSPACE_MISMATCH/);
+    await assert.rejects(check(`${path}/link`, `/private/${root}/other`), /AGENTDECK_WORKSPACE_MISMATCH/);
+  }
+  assert.throws(() => checkWorkspace('/private/tmp/project', '/tmp/other'), /AGENTDECK_WORKSPACE_MISMATCH/);
 });
 
 test('the native parent argument preserves the original correlation token and target', () => {
   const token = Object.freeze({});
   const environment = Object.freeze({ id: 'example', cwd: '/workspace' });
-  assert.equal(nativeCallParent('0.2.3-alpha.3', { token }), token);
-  assert.deepEqual(nativeCallParent('0.2.3-alpha.4', { token }), { token, environment: undefined });
-  const parent = nativeCallParent('0.2.3-alpha.4', { token, environment });
-  assert.equal(parent.token, token);
-  assert.equal(parent.environment, environment);
+  const host = Object.freeze({ id: 'remote' });
+  const remote = nativeCallParent({ token, host, environment });
+  assert.equal(remote.host, host);
+  assert.equal(remote.token, token);
+  assert.deepEqual(nativeCallParent({ token, environment }), { token, host: undefined });
 });
 
 const signal = new AbortController().signal;

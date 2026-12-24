@@ -1,7 +1,6 @@
 import type { HostContext, RuntimeAgent, JsonObject, EffectiveSelection } from './types.js';
 import { messageOf, requiredString } from './types.js';
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm';
-import type { HostFamily } from './compatibility.js';
 import { record, type ModelView, type EffortView, type ModelQueries, type RoutePolicy, type ModelRoute } from './contracts.js';
 
 export function currentSelection(agent?: RuntimeAgent): JsonObject | undefined {
@@ -21,7 +20,7 @@ export function delegationSelection(agent?: RuntimeAgent): JsonObject | undefine
 export type { RoutePolicy } from './contracts.js';
 const unknownPolicy = (): Exclude<RoutePolicy, ModelRoute[] | undefined> => ({ kind: 'unknown', message: 'Native Session model policy is unavailable or unsupported. Authorization remains unknown; native delegation will not be bypassed.' });
 function policyUnknown(policy: RoutePolicy): policy is Exclude<RoutePolicy, ModelRoute[] | undefined> { return policy !== undefined && !Array.isArray(policy); }
-function policyName(agent: RuntimeAgent | undefined, policy: RoutePolicy, family?: HostFamily): string {
+function policyName(agent: RuntimeAgent | undefined, policy: RoutePolicy): string {
   if (!agent) return 'not-selected';
   if (policyUnknown(policy)) return 'unknown';
   if (!policy) return 'parent-only';
@@ -51,7 +50,7 @@ export function explicitModelRoutes(parent: JsonObject | undefined, routes: Awai
 
 /** Match native implicit inheritance and explicit route policy without discovering models. */
 export function routeAuthorization(configured: EffectiveSelection | undefined, parent: JsonObject | undefined,
-  routes: RoutePolicy, hasSession: boolean, explicit: boolean, family: HostFamily = 'live-policy'): JsonObject {
+  routes: RoutePolicy, hasSession: boolean, explicit: boolean): JsonObject {
   if (!hasSession || !configured || !parent) return { status: 'unknown' };
   const same = parent.provider === configured.provider && parent.model === configured.model;
   if (!explicit && same) return { status: 'authorized' };
@@ -101,7 +100,7 @@ export function modelView(info: JsonObject, authorized: boolean | null): ModelVi
 }
 
 /** Context-scoped query adapter; metadata never grants Session authorization. */
-export function createModelQueries(ctx: HostContext, family: HostFamily = 'live-policy'): ModelQueries {
+export function createModelQueries(ctx: HostContext): ModelQueries {
   const policy = (agent?: RuntimeAgent, signal?: AbortSignal) => liveRoutes(ctx, agent, signal);
   return {
     selection: currentSelection,
@@ -113,7 +112,7 @@ export function createModelQueries(ctx: HostContext, family: HostFamily = 'live-
         ...(reasoningEffort ? { reasoningEffort: ReasoningEffortId(reasoningEffort) } : {}) }, signal);
     },
     info: async (provider, model, signal) => modelView(await ctx.llm.resolveModelInfo(provider, model, signal), null),
-    directory: async (agent, query, signal, optionsOnly) => modelDirectory(ctx, agent, query, signal, optionsOnly, false, { routes: await policy(agent, signal), family }),
+    directory: async (agent, query, signal, optionsOnly) => modelDirectory(ctx, agent, query, signal, optionsOnly, false, { routes: await policy(agent, signal) }),
   };
 }
 
@@ -194,7 +193,7 @@ function modelPermissions(agent: RuntimeAgent | undefined, routes: ModelRoute[],
   return (provider, model) => agent && !unknown ? allowed.has(JSON.stringify([provider, model])) : null;
 }
 
-export async function modelDirectory(ctx: HostContext, agent?: RuntimeAgent, query?: { provider: string; model?: string }, signal?: AbortSignal, optionsOnly = false, authorizedRoutesOnly = false, routeSnapshot?: { routes: RoutePolicy; family?: HostFamily }): Promise<JsonObject> {
+export async function modelDirectory(ctx: HostContext, agent?: RuntimeAgent, query?: { provider: string; model?: string }, signal?: AbortSignal, optionsOnly = false, authorizedRoutesOnly = false, routeSnapshot?: { routes: RoutePolicy }): Promise<JsonObject> {
   const llm = ctx.get('llm') as any;
   if (!llm) return { providers: [], models: [], policy: agent ? 'parent-only' : 'not-selected', diagnostics: ['Native llm service is unavailable.'] };
   const providers = llm.listProviders().map((provider: JsonObject) => ({ id: provider.id, name: displayName(provider.name, provider.id), label: displayName(provider.name, provider.id) }));
@@ -203,7 +202,7 @@ export async function modelDirectory(ctx: HostContext, agent?: RuntimeAgent, que
   const routes = routeSnapshot ? routeSnapshot.routes : await liveRoutes(ctx, agent, signal);
   signal?.throwIfAborted();
   const explicitRoutes = explicitModelRoutes(inheritance, routes);
-  if (optionsOnly && !query) return { providers, models: [], ...(selection ? { selection } : {}), explicitRoutes, policy: policyName(agent, routes, routeSnapshot?.family), diagnostics: [] };
+  if (optionsOnly && !query) return { providers, models: [], ...(selection ? { selection } : {}), explicitRoutes, policy: policyName(agent, routes), diagnostics: [] };
   const allowed = modelPermissions(agent, explicitRoutes, policyUnknown(routes));
   const diagnostics: string[] = policyUnknown(routes) ? [routes.message] : [];
   const rows = new Map<string, any>();
@@ -254,5 +253,5 @@ export async function modelDirectory(ctx: HostContext, agent?: RuntimeAgent, que
     if (!rows.has(key)) rows.set(key, { provider: route.provider, id: route.model, name: route.model });
   }
   const models = await resolveModelRows(ctx, [...rows.values()], allowed, signal, optionsOnly && !exact);
-  return { providers, models, ...(selection ? { selection } : {}), policy: policyName(agent, routes, routeSnapshot?.family), diagnostics };
+  return { providers, models, ...(selection ? { selection } : {}), policy: policyName(agent, routes), diagnostics };
 }

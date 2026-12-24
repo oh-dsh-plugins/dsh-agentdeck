@@ -290,7 +290,7 @@ test('live Session choices retain ordinary forks and exclude delegated children 
     const catalog = await f.controller.catalog();
     assert.deepEqual(catalog.sessions.map(session => session.id), [root.id, fork.id]);
     assert.equal(catalog.runtime.compatibilityVersion, nativeToolsPackage.version);
-    assert.equal(catalog.runtime.minimumVersion, '0.2.3-alpha.3');
+    assert.equal(catalog.runtime.minimumVersion, '0.3.0-rc.3');
     assert.equal(catalog.runtime.rootDiscovery, 'tree');
   } finally { await f.close(); }
 });

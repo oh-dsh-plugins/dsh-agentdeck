@@ -1,4 +1,5 @@
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
+import { supportedHosts } from './compatibility.js';
 import type { HostContext, RuntimeAgent, RunRecord } from './types.js';
 import { record, type NativeEvent, type SessionQueries, type StartupLookup } from './contracts.js';
 
@@ -36,7 +37,7 @@ export class NativeSessionQueries implements SessionQueries {
     throw new Error('Native root Session discovery is unavailable; no unverified registry entries are exposed.');
   }
   diagnostics() {
-    return { compatibilityVersion: this.version, minimumVersion: '0.2.3-alpha.3', rootDiscovery: this.rootMode,
+    return { compatibilityVersion: this.version, minimumVersion: supportedHosts[0], rootDiscovery: this.rootMode,
       activationReceipt: typeof this.subagents?.resolveName === 'function' ? 'name' : 'id', nativeProvider: !!this.subagents?.getProvider('spawn'), storage: true };
   }
   async events(id: string, signal?: AbortSignal): Promise<readonly NativeEvent[]> {

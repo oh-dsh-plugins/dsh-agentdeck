@@ -1,66 +1,23 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
-import { historicalHostFamily, hostCompatibility, WorkspaceCompatibilityError } from './compatibility.js';
-import type { AgentDeckStore } from './store.js';
-import type { HostContext, RoleSnapshot, RunRecord, RuntimeAgent, WorkspaceCut } from './types.js';
+import { historicalHostFamily, recordWorkspacePath, WorkspaceCompatibilityError } from './compatibility.js';
+import type { HostContext, RoleSnapshot, RunRecord, RuntimeAgent } from './types.js';
 
 const domain = 'dsh_agentdeck';
-const sameDirectory = (left: string, right: string) => isAbsolute(left) && isAbsolute(right) && resolve(left) === resolve(right);
+const sameDirectory = (left: string, right: string) => isAbsolute(left) && isAbsolute(right) && recordWorkspacePath(resolve(left)) === recordWorkspacePath(resolve(right));
 
 function unavailable(detail: string): never {
   throw new WorkspaceCompatibilityError('AGENTDECK_WORKSPACE_UNVERIFIED', detail);
 }
 
 export function directoryHistory(events: readonly { type: string; seq: number; data: unknown }[]): string {
-  const transitions = events.filter(event => event.type === 'working-directory/change');
+  const transitions = events.filter(event => event.type === 'working-directory/change' || event.type === 'workspace-root/change');
   return createHash('sha256').update(JSON.stringify(transitions.map(event => [event.seq, event.data]))).digest('hex');
 }
 
 function matches(header: { id: string; parentSession?: string; agentPreset?: string; origin?: string }, run: RunRecord, snapshot: RoleSnapshot): boolean {
   return header.origin === 'subagent' && header.id === run.childId && header.parentSession === run.parentId && header.agentPreset === snapshot.presetId;
-}
-
-/** Record the effective RC directory from a cold native observation; never restore the child to read it. */
-export async function captureWorkspaceCuts(ctx: HostContext, store: AgentDeckStore, signal: AbortSignal) {
-  const { version, family } = hostCompatibility();
-  if (family !== 'session-policy') unavailable('Capture legacy workspaces before upgrading DSH.');
-  const query = ctx.get('sessionQuery');
-  const directories = ctx.get('workingDirectory');
-  if (!query || !directories) unavailable('Native workspace observation is unavailable.');
-  const snapshots = new Map(store.snapshots().map(snapshot => [snapshot.id, snapshot]));
-  const captured: string[] = [];
-  const pending: { runId: string; reason: string }[] = [];
-  for (const run of store.runs()) {
-    signal.throwIfAborted();
-    if (run.phase === 'failed') continue;
-    const snapshot = snapshots.get(run.revision);
-    if (!run.childId || run.phase !== 'accepted' || !snapshot) {
-      pending.push({ runId: run.id, reason: 'Native child or immutable snapshot identity is unresolved.' });
-      continue;
-    }
-    if (snapshot.expectedWorkspace !== undefined) continue;
-    try {
-      if (ctx.agents.get(SessionId(run.parentId))) unavailable('Restart DSH on the same RC version, leave this parent Session unopened, then record workspaces again.');
-      using observation = await query.observeSession(SessionId(run.childId), { signal });
-      if (observation.source !== 'prepared' || !matches(observation.header, run, snapshot)) {
-        unavailable('Expected a cold child with its recorded native parent and preset.');
-      }
-      const projected: unknown = observation.projections?.values.workingDirectory;
-      const cwd = projected === null ? directories.defaultDirectory : projected;
-      if (typeof cwd !== 'string' || !isAbsolute(cwd)) unavailable('The native RC projection has no effective absolute directory.');
-      const cut: WorkspaceCut = { sourceVersion: version, childId: run.childId, parentId: run.parentId,
-        presetId: snapshot.presetId, snapshotId: snapshot.id, createdAt: observation.header.createdAt,
-        cwd, cursor: observation.cursor, directoryHistory: directoryHistory(observation.events) };
-      signal.throwIfAborted();
-      await store.run({ ...run, workspaceCut: cut });
-      captured.push(run.childId);
-    } catch (error) {
-      signal.throwIfAborted();
-      pending.push({ runId: run.id, reason: error instanceof Error ? error.message : String(error) });
-    }
-  }
-  return { sourceVersion: version, captured, pending };
 }
 
 /** Same guard for AgentDeck control and native cold materialization. */
@@ -81,8 +38,7 @@ export async function migratedWorkspace(ctx: HostContext, run: RunRecord | undef
   return cut.cwd;
 }
 
-export async function roleWorkspace(ctx: HostContext, agent: RuntimeAgent, snapshot: RoleSnapshot, signal: AbortSignal): Promise<string | undefined> {
-  if (hostCompatibility().family === 'session-policy') return undefined;
+export async function roleWorkspace(ctx: HostContext, agent: RuntimeAgent, snapshot: RoleSnapshot, signal: AbortSignal): Promise<string> {
   if (snapshot.expectedWorkspace !== undefined) return snapshot.expectedWorkspace;
   const saved = ctx.get('storageDomain')?.get(domain);
   const run = saved && (Array.from(saved.table('runs').entries(), ([, value]) => value) as RunRecord[])
@@ -101,6 +57,7 @@ export async function verifyWorkspaceDirectory(ctx: HostContext, expected: strin
   const fs = ctx.get('fs');
   if (!fs) unavailable('Native filesystem service is unavailable.');
   const target = await fs.resolve(expected, { signal });
+  checkWorkspace(expected, fs.processPath(target));
   if ((await fs.stat(target, signal))?.type !== 'directory') unavailable(`Task workspace ${expected} is unavailable. Restore it before continuing this task.`);
 }
 

@@ -64,7 +64,7 @@ async function fixture() {
       },
       resolveCallConfig: async config => { calls.config.push({ ...config }); return { ...config, maxTokens: config.maxTokens ?? 4000 }; },
     });
-    controller = new AgentDeckController(root, store, { childContinuation: { enabled: false } }, undefined, { version: '0.2.3-alpha.3', family: 'live-policy' });
+    controller = new AgentDeckController(root, store, { childContinuation: { enabled: false } });
   }
   await activate();
   return { actor, calls, directory,

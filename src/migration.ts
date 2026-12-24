@@ -117,7 +117,11 @@ export class MigrationPreflightError extends Error {
  */
 export async function preflightMigration(ctx: Context, sourceVersion: string, options: MigrationPreflightOptions) {
   function refuse(message: string): never { throw new MigrationPreflightError(message); }
-  if (!historicalHostFamily(sourceVersion)) refuse(`Unknown source runtime ${sourceVersion}.`);
+  // Recognizing a historical receipt does not establish a forward migration path.
+  if (!/^0\.2\.2-rc\.[1-5]$/.test(sourceVersion) && !['0.2.3-alpha.2', '0.2.3-alpha.3'].includes(sourceVersion)) {
+    if (historicalHostFamily(sourceVersion)) refuse(`Unsupported migration from ${sourceVersion} to 0.2.3-alpha.3; downgrades are not supported.`);
+    refuse(`Unknown source runtime ${sourceVersion}.`);
+  }
   const facility = ctx.get('storageDomain');
   const persistence = ctx.get('sessionPersistence' as any) as any;
   if (!facility || !persistence || typeof persistence.list !== 'function' || typeof persistence.open !== 'function') {

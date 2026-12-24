@@ -7,7 +7,8 @@ import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rmdir, symlink
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { prepareStockHost } from './prepare-alpha3-host.mjs';
+import { prepareStockHost } from './prepare-stock-host.mjs';
+import { completeMatrix, upgradeMatrix } from './upgrade-matrix.mjs';
 
 const exec = promisify(execFile);
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,7 +17,7 @@ const option = name => { const i = args.indexOf(name); return i < 0 ? undefined 
 assert.ok(!args.includes('--native-prerequisites'), 'The compatibility gate accepts only unmodified stock hosts.');
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 const declared = manifest.engines.dsh.split(/\s*\|\|\s*/);
-assert.deepEqual(declared, ['0.2.3-alpha.3', '0.2.3-alpha.4']);
+assert.ok(declared.length && declared.every(v => /^0\.(3\.0-rc|4\.0-alpha)\.\d+$/.test(v)));
 const requested = option('--versions')?.split(',') ?? declared;
 assert.ok(requested.length && new Set(requested).size === requested.length && requested.every(version => declared.includes(version)), 'Request distinct supported versions.');
 const versions = declared.filter(version => requested.includes(version));
@@ -62,7 +63,8 @@ const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64'
 async function verifyHost(targetVersion) {
 const cell = await mkdtemp(join(root, `${targetVersion}-`));
 const prefix = join(cell, 'host');
-await prepareStockHost(prefix, targetVersion);
+// Reuse downloaded tarballs across retries, never installed modules or receipts.
+await prepareStockHost(prefix, targetVersion, env.npm_config_cache);
 const host = join(prefix, 'node_modules', '@deepseek-ai', 'dsh');
 const cellEnv = { AGENTDECK_DSH_ROOT: host, AGENTDECK_DSH_MODULE_ROOT: join(prefix, 'node_modules'),
   AGENTDECK_DSH_CLOSURE_ROOT: prefix, AGENTDECK_EXPECT_DSH_VERSION: targetVersion };
@@ -72,6 +74,7 @@ await writeFile(patch, '- insert:\n    - id: fixture-preset-registry\n      name
 const bootEnv = { ...cellEnv, DSH_HOME: join(isolation, 'home'), DSH_AGENTS_HOME: join(isolation, 'agents'),
   pnpm_config_store_dir: join(root, 'native-pnpm-store'), PATH: dirname(process.execPath) + delimiter + env.PATH };
 const hostManifest = JSON.parse(await readFile(join(host, 'package.json'), 'utf8'));
+assert.equal(hostManifest.version, targetVersion);
 await run(process.execPath, [join(host, hostManifest.bin.dsh), 'plugin', '--profile', 'compat', 'add', archive], isolation, join(cell, 'native-install.log'), bootEnv);
 const project = join(cell, 'project'); await mkdir(project);
 await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'agentdeck-isolated-fixture', private: true, type: 'module' }));
@@ -122,9 +125,10 @@ const cells = [];
 for (const version of versions) cells.push(await verifyHost(version));
 const upgrades = [];
 if (fullDeclaredHostSet) {
-  const [before, after] = cells;
-  for (const persistence of ['jsonl', 'sqlite']) {
-    const cell = await mkdtemp(join(root, `upgrade-${persistence}-`));
+  const byVersion = new Map(cells.map(cell => [cell.result.version, cell]));
+  for (const { from, to, persistence } of upgradeMatrix(declared)) {
+    const before = byVersion.get(from), after = byVersion.get(to);
+    const cell = await mkdtemp(join(root, `upgrade-${from}-${to}-${persistence}-`));
     const original = join(cell, 'original'), copy = join(cell, 'copy'), workspace = join(cell, 'workspace');
     await mkdir(original);
     await mkdir(workspace);
@@ -152,7 +156,7 @@ if (fullDeclaredHostSet) {
 }
 assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), sha256, 'Archive changed during verification');
 const results = cells.map(({ result }) => result);
-const fullySupported = fullDeclaredHostSet && results.every(({ status }) => status === 'passed') && upgrades.length === 2;
+const fullySupported = fullDeclaredHostSet && completeMatrix(declared, results, upgrades, sha256);
 const summary = { archive, sha256, hostKind: 'unmodified-installed-hosts', fullDeclaredHostSet, fullySupported, results, upgrades };
 await writeFile(reportPath, JSON.stringify(summary, null, 2) + '\n');
 console.log(JSON.stringify(summary, null, 2));

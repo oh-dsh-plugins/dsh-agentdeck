@@ -10,6 +10,21 @@ for (const name of required) {
   if (!names.has(name)) throw new Error(`Missing packed resource: ${name}`);
   await access(new URL(name, root));
 }
+for (const file of ['README.md', 'README.zh-CN.md']) {
+  const text = await readFile(new URL(file, root), 'utf8');
+  const expected = [
+    `| AgentDeck | \`${data.version}\` |`,
+    `dsh plugin --profile web add ${data.name}@${data.version}`,
+    `/releases/tag/v${data.version})`,
+    `dsh plugin --profile web add ./${data.filename}`,
+  ];
+  for (const value of expected) {
+    if (!text.includes(value)) throw new Error(`${file}: expected ${value}`);
+  }
+  for (const [, archive] of text.matchAll(/(dsh-agentdeck-[\w.-]+\.tgz)/g)) {
+    if (archive !== data.filename) throw new Error(`${file}: stale archive ${archive}`);
+  }
+}
 for (const locale of ['en', 'zh']) {
   const dict = JSON.parse(await readFile(new URL(`locale/${locale}.json`, root), 'utf8'));
   if (!dict.meta?.title || !dict.meta?.description) throw new Error(`Missing display metadata: ${locale}`);

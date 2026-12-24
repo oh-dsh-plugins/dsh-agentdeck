@@ -37,7 +37,7 @@ export class SnapshotPresets {
               thresholdRatio: Math.max(0.01, ratio), retainTokens: retained,
               headroomTokens: snapshot.budget!.headroomTokens,
               maxTokens: Math.max(1, Math.min(8192, snapshot.model.maxTokens ?? 8192)),
-              maxOverflowRetries: 1, compactionRetries: 1,
+              maxOverflowRetries: 1,
             } : {} },
           ] }] : []),
           { id: 'agentdeck-role-policy', name: fileURLToPath(new URL('../role.js', import.meta.url)), config: { snapshot } },
