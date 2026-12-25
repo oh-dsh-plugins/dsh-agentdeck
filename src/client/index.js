@@ -927,6 +927,42 @@ window.__ModuleLoader__.load({
       if (value === undefined || value === null || (Array.isArray(value) && !value.length)) return null;
       return h('details', { className: 'ad-details' }, h('summary', null, title), h('pre', null, typeof value === 'string' ? value : JSON.stringify(value, null, 2)));
     }
+    function routeHealth(state, controller, route) {
+      const { provider, model } = route;
+      if (!provider || !model) return 'authorizationUnknown';
+      const options = controller.modelOptionsState(provider);
+      const metadata = controller.modelMetadataState(provider, model);
+      if (metadata.busy || metadata.error || options.busy || options.error || state.errors.providers) return 'authorizationUnknown';
+      const option = options.items.find(item => item.id === model);
+      if (metadata.model?.error || metadata.value?.diagnostics?.length) return 'authorizationUnknown';
+      if (metadata.value?.models && !metadata.model && !metadata.value.models.length) return 'unavailable';
+      const allowed = metadata.model?.authorized ?? option?.authorized;
+      return !state.sessionId || typeof allowed !== 'boolean' ? 'authorizationUnknown' : allowed ? 'authorized' : 'denied';
+    }
+    const healthLabel = (t, key) => t(key === 'unavailable' ? 'modelHealthUnavailable' : key);
+    function ModelHealth({ roles, state, controller, locale, t }) {
+      const counts = { inherit: 0, authorized: 0, denied: 0, unavailable: 0, authorizationUnknown: 0 };
+      const issues = [];
+      for (const role of roles) {
+        const model = role.model;
+        if (!model || model.mode === 'inherit') { counts.inherit++; continue; }
+        const routes = model.mode === 'auto' ? model.candidates || [] : [model];
+        const results = routes.map(route => {
+          const primary = model.mode !== 'auto' || route.id === model.defaultCandidate;
+          let status = routeHealth(state, controller, route);
+          if (primary && state.sessionId && status !== 'unavailable' && ['authorized', 'denied'].includes(role.authorization?.status)) status = role.authorization.status;
+          if (status === 'denied' || status === 'unavailable') issues.push(h('li', { key: JSON.stringify([role.id, route.id]) },
+            h(Button, { onClick: () => controller.select(role.id) }, locale.resolveText(role.title) + ' · ' + (primary ? t('defaultCandidate') : route.id) + ' · ' + healthLabel(t, status))));
+          return status;
+        });
+        counts[['denied', 'unavailable', 'authorizationUnknown', 'authorized'].find(key => results.includes(key)) || 'authorizationUnknown']++;
+      }
+      return h('details', { className: 'ad-section' },
+        h('summary', null, t('modelHealth') + ' · ' + Object.entries(counts).map(([key, count]) => healthLabel(t, key) + ': ' + count).join(' · ')),
+        h('p', { className: 'ad-help' }, t('modelHealthHint')),
+        issues.length > 0 && h('ul', null, issues),
+        counts.denied > 0 && h('p', { className: 'ad-help' }, t('authorizationRecovery')));
+    }
     function ModelControls({ state, controller, agent, draft, t }) {
       const form = draft?.form;
       const locked = !controller.canEdit(agent.id) || !form || (isDirty(draft) && draft.kind === 'raw');
@@ -977,6 +1013,8 @@ window.__ModuleLoader__.load({
             const efforts = candidateMetadata.model?.metadataResolved ? candidateMetadata.model.efforts || [] : [];
             const metadataError = candidateMetadata.error || (candidateMetadata.model?.error ? { message: candidateMetadata.model.error } : null);
             return h('fieldset', { className: 'ad-candidate', key: index, disabled }, h('legend', null, t('candidate', { number: index + 1 })),
+              h('p', { className: 'ad-help' }, t('authorization') + ': ' + healthLabel(t, routeHealth(state, controller, item))),
+              h(Button, { disabled: !item.provider || !item.model || candidateMetadata.busy, onClick: () => controller.loadCandidateMetadata(agent.id, index, true) }, t('checkCandidateRoute')),
               h('div', { className: 'ad-fields' },
                 h(Field, { label: t('candidateId') }, h('input', { ...candidateField('id'), value: item.id, maxLength: 64, autoCapitalize: 'off', spellCheck: false, onChange: event => update({ id: event.target.value }) })),
                 h(Field, { label: t('candidatePurpose') }, h('input', { ...candidateField('purpose'), value: item.purpose, maxLength: 240, onChange: event => update({ purpose: event.target.value }) })),
@@ -1304,6 +1342,7 @@ window.__ModuleLoader__.load({
       };
       return h('section', { className: 'ad-section', 'aria-label': t(exporting ? 'exportModels' : 'importModels') },
         h('h3', null, t(exporting ? 'exportModels' : 'importModels')),
+        !exporting && h('p', { className: 'ad-help' }, t('transferAuthorizationCheck')),
         h('p', { className: 'ad-help' }, t(exporting ? 'transferExportHint' : 'transferImportHint')),
         !exporting && h('p', { className: 'ad-help' }, t('transferInheritedHint')),
         h(ErrorNotice, { value: state.errors.transfer, t }),
@@ -1424,6 +1463,7 @@ window.__ModuleLoader__.load({
               h('input', { ref: transferInput, type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': t('importModels'), onChange: event => onImport(event, true) })),
             state.sessionId && h('p', { className: 'ad-help' }, t('transferGlobalOnly')),
             h(ModelTransfer, { state, controller, t, locale, download }),
+            h(ModelHealth, { roles: state.catalog.agents || [], state, controller, locale, t }),
             h(NewRole, { state, controller, t, locale, exportDraft }),
             h('div', { className: 'ad-layout' }, h('aside', { className: 'ad-sidebar', 'aria-label': t('roles') },
               h('label', { className: 'ad-field ad-search' }, h('span', { className: 'ad-sr' }, t('search')), h('input', { type: 'search', value: search, placeholder: t('searchHint'), onChange: event => setSearch(event.target.value) })),
@@ -1441,7 +1481,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'connection'],
       // Contract tests exercise state, view output, and serialization without a second React runtime.
-      modelTransfer, createController, definitionText, formIssues, previewFacts, previewNeedsSession, previewDiagnostics, roleView, roleStatus, selectionOptions, resultFactRows, candidateSourceText, Runs, dictionaries,
+      modelTransfer, createController, definitionText, formIssues, previewFacts, previewNeedsSession, previewDiagnostics, roleView, roleStatus, selectionOptions, resultFactRows, candidateSourceText, Runs, dictionaries, routeHealth,
       apply(ctx) {
         const locale = ctx.get('locale');
         ctx.effect(() => locale.register(NS, 'en', dictionaries.en));

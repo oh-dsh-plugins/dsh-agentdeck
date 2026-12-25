@@ -26,7 +26,7 @@ AgentDeck does not add a classifier model or a separate execution loop. Configur
 
 | Component | Supported baseline |
 | --- | --- |
-| AgentDeck | `0.4.0-rc.2` |
+| AgentDeck | `0.4.0` |
 | DeepSeek Harness | Source targets `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. These are candidate targets, not a claim about final 0.3.0 or 0.4.0. |
 | Node.js | `>=24.22.3`, also subject to the target DSH engine range. |
 | Development environment | DSH CLI on `PATH`; the host-link helper uses a POSIX shell |
@@ -44,18 +44,18 @@ The older AgentDeck `childContinuation` setting defaults to disabled for new tas
 
 ## Installation
 
-**Release candidate `0.4.0-rc.2`** supersedes local rc.1 builds. After publication, use the exact version below (npm `next`, not `latest`). Check the [changelog](CHANGELOG.md) and test upgrades on a stopped profile copy. On macOS, matching `/tmp`, `/var` and `/etc` system aliases are accepted; nested project redirects are not.
+**AgentDeck `0.4.0`** (npm `latest`). Check the [changelog](CHANGELOG.md) and test upgrades on a stopped profile copy. On macOS, matching `/tmp`, `/var` and `/etc` system aliases are accepted; nested project redirects are not.
 
-On DSH 0.2.x keep your matching plugin. On 0.4.0-alpha.1 open the real project directory, not a symlink, before delegating. Before publication, [build from source](#build-from-source) or run the following command from the directory containing the local candidate archive. Replace `web` with your test profile name.
+On DSH 0.2.x keep your matching plugin. On 0.4.0-alpha.1 open the real project directory, not a symlink, before delegating. Alternatively, [build from source](#build-from-source) or run the following command from the directory containing the local archive. Replace `web` with your test profile name.
 
 ```sh
-dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0.tgz
 ```
 
 Once this version is published, install it from npm:
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.4.0-rc.2
+dsh plugin --profile web add dsh-agentdeck@0.4.0
 ```
 
 Use your actual profile name instead of `web`. Restart DSH when the manager requests it, then refresh the existing Harness page.
@@ -65,16 +65,16 @@ Use your actual profile name instead of `web`. Restart DSH when the manager requ
 Follow the host's upgrade guidance and check existing tasks before resuming them. See the [migration guide](docs/migration.md).
 ### GitHub Release archive
 
-After publication, download `dsh-agentdeck-0.4.0-rc.2.tgz` and `SHA256SUMS` from the [candidate release](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0-rc.2). GitHub's automatic source archives exclude the compiled runtime.
+Download `dsh-agentdeck-0.4.0.tgz` and `SHA256SUMS` from the [stable release](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0). GitHub's automatic source archives exclude the compiled runtime.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0.tgz
 ```
 
 ### Build from source
 
-Run these commands in the candidate source directory. Check the AgentDeck version before installing.
+Run these commands in the release source directory. Check the AgentDeck version before installing.
 
 ```sh
 npm pkg get version

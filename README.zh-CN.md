@@ -26,7 +26,7 @@ AgentDeck 不增加分类模型或独立执行循环。配置了某项能力或�
 
 | 组件 | 支持基线 |
 | --- | --- |
-| AgentDeck | `0.4.0-rc.2` |
+| AgentDeck | `0.4.0` |
 | DeepSeek Harness | 源码面向 `0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1`，不代表已验证两个系列的正式版。 |
 | Node.js | `>=24.22.3`，同时满足目标 DSH 自身的引擎范围。 |
 | 开发环境 | `PATH` 中可找到 DSH CLI；宿主依赖链接脚本使用 POSIX shell |
@@ -44,18 +44,18 @@ AgentDeck 旧配置 `childContinuation` 对新任务默认关闭。显式开启�
 
 ## 安装
 
-**候选版 `0.4.0-rc.2`** 替代此前的本地 rc.1 构建。发布后请使用下方精确版本（npm `next`，不是 `latest`）。请先阅读[更新日志](CHANGELOG.md)，在停止写入的配置档副本上验证升级。macOS 允许指向对应真实目录的 `/tmp`、`/var` 和 `/etc` 系统别名，不放行嵌套的项目链接改指。
+**正式版 `0.4.0`**（npm `latest`）。请先阅读[更新日志](CHANGELOG.md)，在停止写入的配置档副本上验证升级。macOS 允许指向对应真实目录的 `/tmp`、`/var` 和 `/etc` 系统别名，不放行嵌套的项目链接改指。
 
-DSH 0.2.x 请保留匹配的旧插件。使用 0.4.0-alpha.1 时，请从项目真实目录而非符号链接打开会话后再委派。发布前可[从源码构建](#从源码构建)，或在本地候选包所在目录执行以下命令。请将 `web` 换成测试配置档名称。
+DSH 0.2.x 请保留匹配的旧插件。使用 0.4.0-alpha.1 时，请从项目真实目录而非符号链接打开会话后再委派。也可[从源码构建](#从源码构建)，或在本地安装包所在目录执行以下命令。请将 `web` 换成测试配置档名称。
 
 ```sh
-dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0.tgz
 ```
 
 此版本发布后，可从 npm 安装。
 
 ```sh
-dsh plugin --profile web add dsh-agentdeck@0.4.0-rc.2
+dsh plugin --profile web add dsh-agentdeck@0.4.0
 ```
 
 使用其他配置档（profile）时，将 `web` 替换为实际名称。管理器提示需要重启时，重启 DSH，再刷新已有 Harness 页面。
@@ -65,16 +65,16 @@ dsh plugin --profile web add dsh-agentdeck@0.4.0-rc.2
 切换 DSH 版本时，请遵循宿主的升级说明，并在恢复已有任务前完成检查。见[迁移指南](docs/migration.md)。
 ### GitHub Release 安装包
 
-发布后，从[候选版发布页](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0-rc.2)下载 `dsh-agentdeck-0.4.0-rc.2.tgz` 和 `SHA256SUMS`。GitHub 自动生成的源码压缩包不包含编译后的运行文件。
+从[正式版发布页](https://github.com/oh-dsh-plugins/dsh-agentdeck/releases/tag/v0.4.0)下载 `dsh-agentdeck-0.4.0.tgz` 和 `SHA256SUMS`。GitHub 自动生成的源码压缩包不包含编译后的运行文件。
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-agentdeck-0.4.0-rc.2.tgz
+dsh plugin --profile web add ./dsh-agentdeck-0.4.0.tgz
 ```
 
 ### 从源码构建
 
-请在候选版源码目录中执行以下命令，先核对 AgentDeck 版本再安装。
+请在正式版源码目录中执行以下命令，先核对 AgentDeck 版本再安装。
 
 ```sh
 npm pkg get version

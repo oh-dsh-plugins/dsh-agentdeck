@@ -20,6 +20,32 @@ const plugin = registration.factory(name => {
 const clone = value => JSON.parse(JSON.stringify(value));
 const ok = value => ({ ok: true, value });
 
+test('route health distinguishes missing models, denied routes and unchecked metadata', () => {
+  const route = { provider: 'p', model: 'm' };
+  const state = { errors: {}, sessionId: '' };
+  const options = { loaded: true, items: [{ id: 'm', authorized: false }] };
+  const metadata = {};
+  const check = () => plugin.routeHealth(state, { modelOptionsState: () => options, modelMetadataState: () => metadata }, route);
+  assert.equal(check(), 'authorizationUnknown');
+  state.sessionId = 'live';
+  assert.equal(check(), 'denied');
+  options.items[0].authorized = true;
+  assert.equal(check(), 'authorized');
+  options.items = [];
+  assert.equal(check(), 'authorizationUnknown');
+  metadata.model = { metadataResolved: true, authorized: true };
+  assert.equal(check(), 'authorized');
+  metadata.model = undefined;
+  metadata.value = { models: [] };
+  assert.equal(check(), 'unavailable');
+  metadata.error = 'offline';
+  assert.equal(check(), 'authorizationUnknown');
+  metadata.error = null;
+  metadata.value = undefined;
+  options.loaded = false;
+  assert.equal(check(), 'authorizationUnknown');
+});
+
 test('result facts distinguish a native failure, a legacy completion claim and missing evidence', () => {
   const t = key => plugin.dictionaries.zh[key];
   const result = { nativeOutcome: 'error', report: { format: 'legacy-json', reason: 'valid', valid: true, status: 'completed', hasEvidence: false } };

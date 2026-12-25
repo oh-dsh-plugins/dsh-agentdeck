@@ -2,6 +2,12 @@
 
 Notable source changes are recorded here. Version numbers identify the project source; they do not imply an npm publication or a GitHub Release.
 
+## 0.4.0 — Stable release
+
+- **Breaking:** supports only DSH `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. Keep your matching plugin on DSH 0.2.x.
+- Review saved model health, locate denied candidates and recheck Session permissions after global imports. Factory roles inherit by default.
+- On DSH 0.4, use Plugins → Subagent → Model selection for custom routes. AgentDeck never grants permissions.
+
 ## 0.4.0-rc.2 — DSH 0.3 / 0.4 release candidate
 
 - **Breaking:** the host must be DSH `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` or `0.4.0-alpha.1`. On 0.2.x keep the matching plugin. No final 0.3.0 or 0.4.0 is implied.
